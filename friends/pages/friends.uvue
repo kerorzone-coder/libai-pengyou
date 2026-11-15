@@ -1,0 +1,2027 @@
+<template>
+	<view class="friends-page">
+		<!-- 顶部导航：复刻网页版 .friends-header（左首页、中标题、右地图） -->
+		<view class="nav-bar">
+			<view class="nav-btn-box" @click="goBackToMap">
+				<text class="nav-back-icon">←</text>
+			</view>
+			<text class="nav-title">李白的朋友圈</text>
+			<view class="nav-btn-box" @click="goBackToMap">
+				<text class="nav-map-icon">🗺</text>
+			</view>
+		</view>
+
+		<!-- 视图切换：网页版只有 network / list 两个 tab -->
+		<view class="tab-segment-box">
+			<view class="tab-pill" :class="{ 'tab-pill-active': currentTab === 'network' }" @click="switchTab('network')">
+				<text class="tab-pill-text" :class="{ 'tab-pill-text-active': currentTab === 'network' }">关系网络</text>
+			</view>
+			<view class="tab-pill" :class="{ 'tab-pill-active': currentTab === 'list' }" @click="switchTab('list')">
+				<text class="tab-pill-text" :class="{ 'tab-pill-text-active': currentTab === 'list' }">人物列表</text>
+			</view>
+		</view>
+
+		<!-- 分包内二级导航（P8 取舍：不动首页底部 5 tab）：诗词馆与收藏各是独立页，这里给入口。
+		     必须单独一行且横向可滚——原来四枚 pill 挤在同一条分段条里，而分段条是
+		     overflow:hidden、外层 .friends-page 也 overflow:hidden、条本身 align-self:center，
+		     装不下就没有第二条路。宽度是估的（13px 字号，CJK 一字按 13px，左右各 22px 内边距：
+		     4 枚 ≈364px + 条内边距 6px），360 宽已经开始切、320 宽整枚不见；
+		     正因这是估算不是量出来的，门禁不认像素门槛，只认结构：入口在 scroll-x 条里 + pill 不收缩。 -->
+		<scroll-view class="go-scroll" scroll-x="true" show-scrollbar="false">
+			<view class="go-row">
+				<view class="go-pill" @click="goPoems">
+					<text class="go-ico">📜</text>
+					<text class="go-text">大唐诗词馆</text>
+					<text class="go-count">{{ poemTotal }} 首</text>
+				</view>
+				<view class="go-pill" @click="goSaved">
+					<text class="go-ico">★</text>
+					<text class="go-text">我的收藏</text>
+					<text class="go-count">{{ savedTotal }} 条</text>
+				</view>
+			</view>
+		</scroll-view>
+
+		<!-- 视图 A · 关系网络星系图 -->
+		<view class="network-view" v-show="currentTab === 'network'">
+			<view class="network-intro">
+				<text class="intro-title">以李白为中心的盛唐文人社交网络</text>
+				<text class="intro-hint">收录 {{ FRIEND_PROFILES.length }} 位 · 点圆盘看人物档案 · 点连线看关系详情 · 拖圆盘挪动这个人</text>
+			</view>
+			<view class="network-canvas-box">
+				<canvas
+					type="2d"
+					id="friendCanvas"
+					class="friend-canvas"
+					@touchstart="handleTouchStart"
+					@touchmove="handleTouchMove"
+					@touchend="handleTouchEnd"
+				></canvas>
+			</view>
+			<view class="net-panorama-note">
+				<text class="net-panorama-note-text">{{ panoramaNoteText }}</text>
+			</view>
+			<view class="net-tools">
+				<text class="net-tools-text">空白处拖动＝平移全景 · 双指＝缩放 · 拖圆盘＝挪动此人（同场的人跟着走）</text>
+				<view class="net-reset" @click="resetLayout">
+					<text class="net-reset-text">复位排布</text>
+				</view>
+			</view>
+			<view class="network-legend">
+				<view class="legend-item" v-for="lg in legendItems" :key="lg.key">
+					<view class="legend-dot" :style="{ backgroundColor: lg.color }"></view>
+					<text class="legend-text">{{ lg.text }}</text>
+				</view>
+			</view>
+		</view>
+
+		<!-- 视图 B · 人物列表 -->
+		<view class="list-view" v-show="currentTab === 'list'">
+			<scroll-view class="filter-scroll" scroll-x="true">
+				<view class="filter-row">
+					<view
+						v-for="f in FILTER_KEYS"
+						:key="f"
+						class="filter-btn"
+						:class="{ 'filter-btn-active': currentFilter === f }"
+						@click="setFilter(f)"
+					>
+						<text class="filter-btn-text" :class="{ 'filter-btn-text-active': currentFilter === f }">{{ f === 'all' ? '全部' : f }}</text>
+					</view>
+				</view>
+			</scroll-view>
+			<scroll-view class="list-scroll" scroll-y="true">
+				<view class="person-list">
+					<view class="person-card" v-for="p in filteredProfiles" :key="p.key" @click="openPerson(p.key)">
+						<view class="pc-head">
+							<view class="pc-avatar-ring" :style="{ borderColor: intimacyRingColor(p.intimacy) }">
+								<image class="pc-avatar" v-if="!avatarFailed[p.key]" :src="avatarOf(p.key)" mode="aspectFill" @error="onAvatarError(p.key)" />
+								<text class="pc-avatar-fallback" v-else>{{ p.zh.substring(0, 1) }}</text>
+							</view>
+							<view class="pc-meta">
+								<view class="pc-name-row">
+									<text class="pc-name">{{ p.zh }}</text>
+									<text class="pc-relation" :style="{ color: relationColor(p.relation), backgroundColor: relationColor(p.relation) + '20' }">{{ p.relation }}</text>
+								</view>
+								<text class="pc-sub">{{ p.courtesyZh }}</text>
+								<text class="pc-sub">{{ spanText(p.span) }} · {{ p.identity }}</text>
+								<text class="pc-idline">{{ archiveNoOf(p.key) }} · {{ portraitTagOf(p.key) }}</text>
+							</view>
+						</view>
+						<view class="pc-bar">
+							<view class="pc-bar-fill" :style="{ width: p.intimacy + '%', backgroundColor: relationColor(p.relation) }"></view>
+						</view>
+						<text class="pc-bar-label">亲密度 {{ p.intimacy }}% · 相见 {{ p.meetingCount }} 次 · 赠诗 {{ p.poems.length }} 首</text>
+					</view>
+				</view>
+			</scroll-view>
+		</view>
+
+		<!-- 人物卡详情：网页版 z-index 1000，诗词在其上 1100 -->
+		<view class="modal-mask" v-if="selectedProfile" @click="closePerson">
+			<view class="modal-panel" @click.stop="noop">
+				<view class="modal-close" @click="closePerson">
+					<text class="modal-close-icon">✕</text>
+				</view>
+				<scroll-view class="modal-body" scroll-y="true">
+					<view class="detail-head">
+						<view class="detail-avatar-ring">
+							<image class="detail-avatar" v-if="!avatarFailed[selectedProfile.key]" :src="avatarOf(selectedProfile.key)" mode="aspectFill" @error="onAvatarError(selectedProfile.key)" />
+							<text class="detail-avatar-fallback" v-else>{{ selectedProfile.zh.substring(0, 1) }}</text>
+						</view>
+						<view class="detail-title-group">
+							<text class="detail-name">{{ selectedProfile.zh }}</text>
+							<text class="detail-relation" :style="{ color: relationColor(selectedProfile.relation), backgroundColor: relationColor(selectedProfile.relation) + '20' }">{{ selectedProfile.relation }}</text>
+							<view class="detail-intimacy">
+								<text class="intimacy-label">亲密度</text>
+								<view class="intimacy-track">
+									<view class="intimacy-fill" :style="{ width: selectedProfile.intimacy + '%', backgroundColor: relationColor(selectedProfile.relation) }"></view>
+								</view>
+								<text class="intimacy-value">{{ selectedProfile.intimacy }}%</text>
+							</view>
+						</view>
+					</view>
+
+					<view class="detail-idbar">
+						<text class="detail-idbar-no">{{ archiveNoOf(selectedProfile.key) }}</text>
+						<text class="detail-idbar-note">{{ portraitNoteOf(selectedProfile.key) }}</text>
+					</view>
+
+					<!-- 网页版人物卡没渲染这几项，此处按同一份数据补出，避免只见到故事看不到人 -->
+					<view class="fact-row">
+						<view class="fact-cell">
+							<text class="fact-k">生卒</text>
+							<text class="fact-v">{{ spanText(selectedProfile.span) }}</text>
+						</view>
+						<view class="fact-cell">
+							<text class="fact-k">圈层</text>
+							<text class="fact-v">{{ circleLabel(selectedProfile.circle) }}</text>
+						</view>
+						<view class="fact-cell">
+							<text class="fact-k">相见</text>
+							<text class="fact-v">{{ selectedProfile.meetingCount }} 次</text>
+						</view>
+					</view>
+					<view class="fact-line">
+						<text class="fact-k">字号</text>
+						<text class="fact-v">{{ selectedProfile.courtesyZh }}</text>
+					</view>
+					<view class="fact-line">
+						<text class="fact-k">籍贯</text>
+						<text class="fact-v">{{ selectedProfile.birthplace }}</text>
+					</view>
+					<view class="fact-line">
+						<text class="fact-k">身份</text>
+						<text class="fact-v">{{ selectedProfile.identity }}</text>
+					</view>
+
+					<view class="detail-section" v-if="selectedProfile.story.length > 0">
+						<text class="section-title">交往故事</text>
+						<view class="section-box"><text class="section-text">{{ selectedProfile.story }}</text></view>
+					</view>
+					<view class="detail-section" v-if="selectedProfile.anecdote.length > 0">
+						<text class="section-title">传说轶事</text>
+						<view class="section-box"><text class="section-text">{{ selectedProfile.anecdote }}</text></view>
+					</view>
+
+					<view class="detail-section" v-if="personInteractions.length > 0">
+						<text class="section-title">历史交集</text>
+						<view class="interaction-list">
+							<view class="interaction-item" v-for="(it, iIdx) in personInteractions" :key="iIdx" @click="jumpToScene(it.sceneId, it.titleZh)">
+								<text class="interaction-year">{{ it.yearShown }}</text>
+								<view class="interaction-body">
+									<text class="interaction-title">{{ it.titleZh }}</text>
+									<text class="interaction-desc">{{ it.descZh }}</text>
+								</view>
+							</view>
+						</view>
+					</view>
+
+					<view class="detail-section" v-if="personScenes.length > 0">
+						<text class="section-title">相关场景</text>
+						<view class="chip-row">
+							<view class="chip" v-for="(s, sIdx) in personScenes" :key="sIdx" @click="jumpToScene(s.id, s.title)">
+								<text class="chip-num">{{ s.num }}</text>
+								<text class="chip-text">{{ s.title }}</text>
+							</view>
+						</view>
+					</view>
+
+					<view class="detail-section" v-if="personPlaces.length > 0">
+						<text class="section-title">相关地点</text>
+						<view class="chip-row">
+							<view
+								class="chip"
+								v-for="(pl, plIdx) in personPlaces" :key="plIdx"
+								@click="jumpToPlace(pl)"
+							>
+								<text class="chip-text" :class="{ 'chip-dim': pl.ref == null }">{{ pl.name }}</text>
+							</view>
+						</view>
+					</view>
+
+					<view class="detail-section" v-if="personJourney">
+						<text class="section-title">他的行迹</text>
+						<view class="chip-row">
+							<view class="chip" @click="jumpToJourney()">
+								<text class="chip-num">◎</text>
+								<text class="chip-text">{{ personJourney.titleZh }} · {{ personJourney.stops.length }} 站</text>
+							</view>
+						</view>
+					</view>
+
+					<view class="detail-section" v-if="personPoems.length > 0">
+						<text class="section-title">相关诗词</text>
+						<view class="poem-list">
+							<view class="poem-item" v-for="(po, pIdx) in personPoems" :key="pIdx" @click="openPoem(po.key)">
+								<text class="poem-title">{{ po.poem.titleZh }}</text>
+								<text class="poem-meta">{{ po.no.length > 0 ? po.no : '编号待补' }} · {{ po.yearShown }}{{ po.poem.place.length > 0 ? ' · ' + po.poem.place : '' }} · {{ authorName(po.poem.author) }}</text>
+							</view>
+						</view>
+					</view>
+				</scroll-view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import {
+	FRIEND_PROFILES,
+	FRIEND_CIRCLES,
+	FRIEND_POEMS,
+	FRIEND_PLACE_INDEX,
+	FRIEND_CENTER_AVATAR,
+	friendAvatarUrl,
+	friendSceneId,
+	FriendProfile,
+	FriendPoem,
+	FriendPlaceRef
+} from '../../common/libai_friends_data'
+import { LIBAI_TRAJECTORY } from '../../common/libai_trajectory_data'
+import { FRIEND_JOURNEYS } from '../../common/libai_friends_journey'
+import { requestAtlasSceneFocus, requestAtlasPlaceFocus, requestJourneyStopFocus, takeFriendsPersonFocus } from '../../common/libai_nav_target'
+import { networkEdgeTable, buildRelationPage, personArchiveNo, poemMark, authorName, NetSpoke, NetPeerLink, RelationTimelineItem } from '../../common/libai_relations'
+import { PORTRAIT_NOTE, portraitShortTag, portraitNoteFor } from '../../common/libai_schema'
+import { SavedItem, readSaved } from '../../common/libai_saved'
+import { poemCatalog } from '../../common/libai_poems'
+import { NetXY, NetSeg, hitPoint, pickSeg, bfsWeights, clampCoord, ringRadiiFor, centerDiscFor, ringAngles, SPOKE_BAND, DISC_HIT, CENTER_GUARD, DRAG_DECAY, DRAG_FLOOR } from '../../common/libai_net_geom'
+
+const currentTab = ref('network')
+const currentFilter = ref('all')
+const selectedKey = ref('')
+const avatarFailed = ref<Record<string, boolean>>({})
+
+// 收藏：本页只读列表（写收藏的入口在人物典藏卡正面与诗词详情页）
+const savedItems = ref<SavedItem[]>([])
+const savedTotal = computed((): number => savedItems.value.length)
+/** 入口 pill 上的数量走诗目总表，和诗词馆页首屏同一口径，不许各数一遍 */
+const poemTotal = computed((): number => poemCatalog().length)
+
+function goSaved(): void {
+	uni.navigateTo({ url: '/friends/pages/saved' })
+}
+
+function goPoems(): void {
+	uni.navigateTo({ url: '/friends/pages/poems' })
+}
+
+// 分包内二级导航的目标视图由参数决定：从收藏页点「关系网络 / 人物列表」回来时停在哪个 tab
+onLoad((query: any) => {
+	const q = query ? query : {}
+	const t = q.tab ? String(q.tab) : ''
+	if (t === 'list' || t === 'network') currentTab.value = t
+})
+
+// 网页版 js/friends_app.js:465-481 的 getRelationColor 调色板；
+// 注意它和 data.relationTypes 里的颜色是两套，源页面实际用的是这一套
+const RELATION_COLORS: Record<string, string> = {
+	'知己': '#ff6b9d',
+	'诗友': '#51cf66',
+	'师长': '#ffd43b',
+	'伯乐': '#ff922b',
+	'同僚': '#748ffc',
+	'道友': '#20c997',
+	'亲属': '#e599f7',
+	'地方友': '#66d9e8',
+	'仰慕者': '#ff8787',
+	'帝王': '#ffd700',
+	'精神偶像': '#da77f2',
+	'泛交': '#adb5bd'
+}
+const RELATION_FALLBACK_COLOR = '#9b9590'
+
+// 网页版 .list-filters 的 7 个关系按钮 + 全部
+const FILTER_KEYS: string[] = ['all', '知己', '诗友', '师长', '伯乐', '道友', '帝王', '精神偶像']
+
+function relationColor(relation: string): string {
+	const c = RELATION_COLORS[relation]
+	return c ? c : RELATION_FALLBACK_COLOR
+}
+
+// 节点光环按亲密度分档，阈值与色值取自 js/friends_app.js:309-315
+function intimacyRingColor(intimacy: number): string {
+	if (intimacy >= 90) return '#d4af37'
+	if (intimacy >= 75) return '#c9a96e'
+	if (intimacy >= 60) return '#a67c52'
+	if (intimacy >= 40) return '#8b6f47'
+	return '#b0a090'
+}
+
+function spanText(span: number[]): string {
+	if (!span || span.length < 2) return ''
+	return span[0] + '—' + span[1] + '年'
+}
+
+function circleLabel(circle: string): string {
+	const c = FRIEND_CIRCLES[circle]
+	return c ? c.label : circle
+}
+
+function avatarOf(key: string): string {
+	return friendAvatarUrl(key)
+}
+
+// 档案号与形象标注都只有一个来源；头像文件加载失败时短标换成「无肖像资料」，
+// 不给一张没渲染出来的图配「艺术化写真」的说明
+function archiveNoOf(key: string): string {
+	const no = personArchiveNo(key)
+	return no.length > 0 ? no : '编号待补'
+}
+
+function portraitTagOf(key: string): string {
+	return portraitShortTag(avatarFailed.value[key] !== true)
+}
+
+function portraitNoteOf(key: string): string {
+	return portraitNoteFor(avatarFailed.value[key] !== true)
+}
+
+// 画布上的圆盘影像是 canvas 绘制的，挂不了逐人的文字节点，
+// 所以说明写成画布正下方的一句可见文案（不是 CSS content）
+const panoramaNoteText = computed(() => PORTRAIT_NOTE + '；点圆盘看人物，点连线看关系。')
+
+function onAvatarError(key: string) {
+	avatarFailed.value[key] = true
+}
+
+function noop() {}
+
+// ── 场景号索引：网页版 crossRefs 写成 "4-1"，本项目锚点 id 是 scene_4_1 ──
+const sceneIndex: Record<string, { id: string, title: string, num: number }> = {}
+{
+	let n = 0
+	for (let s = 0; s < LIBAI_TRAJECTORY.length; s++) {
+		const scenes = LIBAI_TRAJECTORY[s].scenes
+		for (let i = 0; i < scenes.length; i++) {
+			n++
+			sceneIndex['scene_' + scenes[i].id.replace('scene_', '')] = { id: scenes[i].id, title: scenes[i].name, num: n }
+		}
+	}
+}
+
+const POEM_KEYS: string[] = []
+for (const k of Object.keys(FRIEND_POEMS)) POEM_KEYS.push(k)
+
+function poemsOf(key: string): { key: string, poem: FriendPoem }[] {
+	const out: { key: string, poem: FriendPoem }[] = []
+	for (let i = 0; i < POEM_KEYS.length; i++) {
+		const pk = POEM_KEYS[i]
+		const poem = FRIEND_POEMS[pk]
+		// 网页版就是按 persons 包含关系筛的，不用 profile.poems（那份标题大半不在诗词库里）
+		if (poem.persons && poem.persons.indexOf(key) >= 0) out.push({ key: pk, poem: poem })
+	}
+	return out
+}
+
+const sortedByIntimacy = computed(() => {
+	const arr = FRIEND_PROFILES.slice()
+	arr.sort((a: FriendProfile, b: FriendProfile) => b.intimacy - a.intimacy)
+	return arr
+})
+
+const filteredProfiles = computed(() => {
+	if (currentFilter.value === 'all') return sortedByIntimacy.value
+	const out: FriendProfile[] = []
+	const list = sortedByIntimacy.value
+	for (let i = 0; i < list.length; i++) if (list[i].relation === currentFilter.value) out.push(list[i])
+	return out
+})
+
+// 圈层图例：源页面把「知音挚友/官场交游/地方亲友」画在 12 点方向的轨道上，
+// 手机画布里那个位置一定被节点占了，所以挪到画布下方的图例条，配色沿用轨道色
+const legendItems = computed(() => {
+	const keys = ['inner', 'middle', 'outer']
+	const out: { key: string, color: string, text: string }[] = []
+	for (let i = 0; i < keys.length; i++) {
+		const c = FRIEND_CIRCLES[keys[i]]
+		if (c) out.push({ key: keys[i], color: '#8b6f47', text: c.label + ' · ' + friendsOfCircleCount(keys[i]) + ' 位' })
+	}
+	out.push({ key: 'ring', color: '#d4af37', text: '金环 = 亲密度 ≥90，越浅越疏' })
+	const et = networkEdgeTable()
+	out.push({ key: 'spoke', color: '#c9a96e', text: '金线 = 李白↔某人，点线进关系页（' + et.spokes.length + ' 条）' })
+	out.push({ key: 'peer', color: '#8a5a3c', text: '褐线 = 与李白同场，点线进一侧关系页（' + et.peerLinks.length + ' 条）' })
+	return out
+})
+
+function friendsOfCircleCount(tier: string): number {
+	let n = 0
+	for (let i = 0; i < FRIEND_PROFILES.length; i++) if (FRIEND_PROFILES[i].circle === tier) n++
+	return n
+}
+
+const selectedProfile = computed(() => {
+	if (selectedKey.value === '') return null
+	for (let i = 0; i < FRIEND_PROFILES.length; i++) {
+		if (FRIEND_PROFILES[i].key === selectedKey.value) return FRIEND_PROFILES[i]
+	}
+	return null
+})
+
+// 历史交集 = 关系页时间线，同一个人在哪儿点进去都是同一批行、同一种年份写法
+const personInteractions = computed<RelationTimelineItem[]>(() => {
+	const p = selectedProfile.value
+	if (!p) return []
+	const r = buildRelationPage(p.key)
+	return r ? r.timeline : []
+})
+
+// 诗词行仍按 persons 匹配（与关系页 poems 行的集合定义不同，不能互相顶替），
+// 但编号与年份走 poemMark()
+const personPoems = computed(() => {
+	const out: Array<{ key: string, poem: FriendPoem, no: string, yearShown: string }> = []
+	const p = selectedProfile.value
+	if (!p) return out
+	const rows = poemsOf(p.key)
+	for (let i = 0; i < rows.length; i++) {
+		const m = poemMark(rows[i].key)
+		out.push({ key: rows[i].key, poem: rows[i].poem, no: m.no, yearShown: m.yearShown })
+	}
+	return out
+})
+
+const personScenes = computed(() => {
+	const out: { id: string, title: string, num: number }[] = []
+	const p = selectedProfile.value
+	if (!p || !p.crossRefs || !p.crossRefs.scenes) return out
+	for (let i = 0; i < p.crossRefs.scenes.length; i++) {
+		const id = friendSceneId(p.crossRefs.scenes[i])
+		const rec = sceneIndex[id]
+		if (rec) out.push(rec)
+	}
+	return out
+})
+
+const personPlaces = computed(() => {
+	const out: { name: string, ref: FriendPlaceRef | null }[] = []
+	const p = selectedProfile.value
+	if (!p || !p.crossRefs || !p.crossRefs.places) return out
+	for (let i = 0; i < p.crossRefs.places.length; i++) {
+		const name = p.crossRefs.places[i]
+		const bare = name.replace('（.*', '')
+		out.push({ name: name, ref: FRIEND_PLACE_INDEX[bare] ? FRIEND_PLACE_INDEX[bare] : null })
+	}
+	return out
+})
+
+// 只有 5 位诗人有行迹叠图数据；journey 的 key 与人物卡同源
+const personJourney = computed<any>(() => {
+	const p = selectedProfile.value
+	if (!p) return null
+	for (let i = 0; i < FRIEND_JOURNEYS.length; i++) {
+		if (FRIEND_JOURNEYS[i].key === p.key) return FRIEND_JOURNEYS[i]
+	}
+	return null
+})
+
+function switchTab(tab: string) {
+	currentTab.value = tab
+	if (tab === 'network') {
+		nextTick(() => {
+			updateCanvasRect()
+			markDirty()
+		})
+	}
+}
+
+function setFilter(f: string) {
+	currentFilter.value = f
+}
+
+function openPerson(key: string) {
+	uni.navigateTo({ url: '/friends/pages/person?key=' + key })
+}
+
+function closePerson() {
+	selectedKey.value = ''
+}
+
+/** 相关诗词只跳页，不在本页叠第二层弹层：全文阅读只有 /friends/pages/poem 一处版式 */
+function openPoem(key: string) {
+	if (key.length === 0) return
+	uni.navigateTo({ url: '/friends/pages/poem?title=' + encodeURIComponent(key) })
+}
+
+function jumpToScene(sceneId: string, label: string) {
+	if (sceneId.length === 0) return
+	requestAtlasSceneFocus(sceneId, label)
+	goBackToMap()
+}
+
+function jumpToPlace(pl: { name: string, ref: FriendPlaceRef | null }) {
+	if (!pl.ref) return
+	requestAtlasPlaceFocus(pl.ref.x, pl.ref.y, pl.name)
+	goBackToMap()
+}
+
+// stopIndex 传 -1：舆图收到后打开行迹图层并把镜头框到这位诗人的全部站点
+function jumpToJourney() {
+	const p = selectedProfile.value
+	if (!p) return
+	requestJourneyStopFocus(p.key, -1, p.zh)
+	goBackToMap()
+}
+
+function goBackToMap() {
+	uni.navigateBack({
+		fail: () => {
+			uni.redirectTo({ url: '/pages/index/index' })
+		}
+	})
+}
+
+// ── Canvas 2D 关系网 ─────────────────────────────────────────
+let canvasNode: any = null
+let canvasCtx: any = null
+let canvasWidth = 375
+let canvasHeight = 420
+let dpr = 1
+let rafId: any = null
+let dirty = true
+
+const camera = ref({ x: 0, y: 0, zoom: 1.0 })
+let canvasRect = { left: 0, top: 120, width: 375, height: 420 }
+
+const imgs: Record<string, any> = {}
+const imgReady: Record<string, boolean> = {}
+
+function markDirty() {
+	dirty = true
+}
+
+// 节点布局只算一次：源里每次切 tab 都 Math.random() 重排相位，回到图谱就跳位
+interface NetNode {
+	key: string
+	profile: FriendProfile
+	// x/y 是当前位（可被拖走），bx/by 是圈层初始位（「复位排布」回到这里）
+	x: number
+	y: number
+	bx: number
+	by: number
+	useAvatar: boolean
+}
+let netNodes: NetNode[] = []
+let layoutW = 0
+let layoutH = 0
+
+// 网页版 calculateScore 的原始公式（influence 字段在数据里不存在，恒为默认 50）
+function nodeScore(p: FriendProfile, circleScore: number): number {
+	const depth = (p.meetingCount || 0) * 15 + (p.poems ? p.poems.length : 0) * 10
+	return Math.round((p.intimacy * 0.4 + 50 * 0.25 + circleScore * 0.2 + depth * 0.15))
+}
+
+const CIRCLE_SCORE: Record<string, number> = { inner: 100, middle: 70, outer: 40 }
+const TIER_ORDER: string[] = ['inner', 'middle', 'outer']
+const AVATAR_TOP_N = 20
+
+// 源里轨道半径 = min(w,h) × 0.22/0.36/0.48，桌面 640 高的画布刚好，
+// 手机 375 宽会把最外圈的名字推到画布外，所以按比例整体收缩到留得下标签为止
+function ringRadii(): number[] {
+	return ringRadiiFor(canvasWidth, canvasHeight)
+}
+
+// 中心李白的圆盘要给内圈节点的名字留出落点：内圈半径减去 38（圆盘 19 + 名字 12 + 余量），
+// 否则 12 点方向的知己（孟浩然/贺知章）三个位置全被挡，反倒不如冷门的人有名字
+function centerRadius(innerR: number): number {
+	return centerDiscFor(innerR)
+}
+
+// 头像圆盘随画布尺寸收缩：源里 16px 圆盘是按 640 桌面算的，
+// 320 的窄屏三条轨道间距只剩 34px，19px 的圆盘会互相叠住
+function nodeScale(): number {
+	const s = Math.min(canvasWidth, canvasHeight) / 375
+	return s > 1 ? 1 : (s < 0.78 ? 0.78 : s)
+}
+
+function buildLayout() {
+	const radii = ringRadii()
+	const nodes: NetNode[] = []
+	for (let t = 0; t < TIER_ORDER.length; t++) {
+		const tier = TIER_ORDER[t]
+		const group: FriendProfile[] = []
+		for (let i = 0; i < FRIEND_PROFILES.length; i++) {
+			if (FRIEND_PROFILES[i].circle === tier) group.push(FRIEND_PROFILES[i])
+		}
+		const scored = group.map(p => {
+			return { p: p, s: nodeScore(p, CIRCLE_SCORE[tier]) }
+		})
+		scored.sort((a: any, b: any) => b.s - a.s)
+		const count = scored.length
+		// 相位公式在 libai_net_geom.ringAngles()：门禁拿同一个函数复算点位，才谈得上「点这根线开的是不是这个人」
+		const angles = ringAngles(count)
+		for (let i = 0; i < count; i++) {
+			const a = angles[i]
+			const px = Math.cos(a) * radii[t]
+			const py = Math.sin(a) * radii[t]
+			nodes.push({
+				key: scored[i].p.key,
+				profile: scored[i].p,
+				x: px,
+				y: py,
+				bx: px,
+				by: py,
+				useAvatar: false
+			})
+		}
+	}
+	const byScore = nodes.slice()
+	byScore.sort((a: NetNode, b: NetNode) => nodeScore(b.profile, CIRCLE_SCORE[b.profile.circle]) - nodeScore(a.profile, CIRCLE_SCORE[a.profile.circle]))
+	for (let i = 0; i < byScore.length; i++) byScore[i].useAvatar = i < AVATAR_TOP_N
+	netNodes = nodes
+	layoutW = canvasWidth
+	layoutH = canvasHeight
+	buildEdgeIndex()
+}
+
+// ── 连线表：只画 common/libai_relations.ts 推导出来的线 ─────────────
+// 页面不判断谁和谁有关系；放射线与同场连线的口径、选侧规矩都在数据层，
+// 门禁段十（tools/check_data.mjs）拿同一份表回查。
+let etSpokes: NetSpoke[] = []
+let etPeers: NetPeerLink[] = []
+let adjacency: number[][] = []
+// 正在拖的节点下标与「同场跟随权重」
+let dragNode = -1
+let dragW: number[] = []
+
+function nodeIdxByKey(key: string): number {
+	for (let i = 0; i < netNodes.length; i++) if (netNodes[i].key === key) return i
+	return -1
+}
+
+function buildEdgeIndex() {
+	const et = networkEdgeTable()
+	etSpokes = et.spokes
+	etPeers = et.peerLinks
+	const adj: number[][] = []
+	for (let i = 0; i < netNodes.length; i++) {
+		const row: number[] = []
+		adj.push(row)
+	}
+	for (let i = 0; i < et.peers.length; i++) {
+		const a = nodeIdxByKey(et.peers[i].a)
+		const b = nodeIdxByKey(et.peers[i].b)
+		if (a < 0 || b < 0) continue
+		adj[a].push(b)
+		adj[b].push(a)
+	}
+	adjacency = adj
+}
+
+// 拖动一个节点时，同场的人被带着走：一档一半、二档四分之一，三档以外不动。
+// 权重只来自 adjacency（=与李白同场的那几条褐线），没有连线的人不受影响；几何在 libai_net_geom 里，门禁段十一用同一份实现验收。
+function dragWeights(from: number): number[] {
+	return bfsWeights(adjacency, from, netNodes.length, DRAG_DECAY, DRAG_FLOOR)
+}
+
+function moveNodes(gdx: number, gdy: number) {
+	const lim = ringRadii()[2] * 1.9
+	for (let i = 0; i < netNodes.length; i++) {
+		const w = i < dragW.length ? dragW[i] : 0
+		if (w <= 0) continue
+		const n = netNodes[i]
+		n.x = clampCoord(n.x + gdx * w, lim)
+		n.y = clampCoord(n.y + gdy * w, lim)
+	}
+}
+
+function resetLayout() {
+	for (let i = 0; i < netNodes.length; i++) {
+		netNodes[i].x = netNodes[i].bx
+		netNodes[i].y = netNodes[i].by
+	}
+	camera.value.x = 0
+	camera.value.y = 0
+	camera.value.zoom = 1.0
+	dragNode = -1
+	markDirty()
+	uni.showToast({ title: '已回到三圈层初始排布', icon: 'none' })
+}
+
+function openRelation(key: string, entityId: string, via: string) {
+	let url = '/friends/pages/relation?key=' + key
+	if (entityId.length > 0) url = url + '&focus=' + encodeURIComponent(entityId)
+	if (via.length > 0) url = url + '&via=' + via
+	uni.navigateTo({ url: url })
+}
+
+// 连线命中：放射线先入表（同为 8px 带内、距离相等时优先），同场连线其次。
+// 8px 是等效半宽，验收写的是「不要求精准点中」。
+function hitEdge(x: number, y: number): NetSeg | null {
+	const zoom = camera.value.zoom
+	const cx = canvasWidth / 2 + camera.value.x
+	const cy = canvasHeight / 2 + camera.value.y
+	const segs: NetSeg[] = []
+	for (let i = 0; i < etSpokes.length; i++) {
+		const ni = nodeIdxByKey(etSpokes[i].key)
+		if (ni < 0) continue
+		const n = netNodes[ni]
+		const seg: NetSeg = {
+			key: etSpokes[i].key,
+			entityId: etSpokes[i].hasEvents ? etSpokes[i].entityId : '',
+			via: '',
+			ax: cx,
+			ay: cy,
+			bx: cx + n.x * zoom,
+			by: cy + n.y * zoom
+		}
+		segs.push(seg)
+	}
+	for (let i = 0; i < etPeers.length; i++) {
+		const pl = etPeers[i]
+		const ai = nodeIdxByKey(pl.a)
+		const bi = nodeIdxByKey(pl.b)
+		if (ai < 0 || bi < 0) continue
+		const na = netNodes[ai]
+		const nb = netNodes[bi]
+		const seg: NetSeg = {
+			key: pl.preferred,
+			entityId: pl.entityId,
+			via: pl.otherSide,
+			ax: cx + na.x * zoom,
+			ay: cy + na.y * zoom,
+			bx: cx + nb.x * zoom,
+			by: cy + nb.y * zoom
+		}
+		segs.push(seg)
+	}
+	const at = pickSeg(segs, x, y, SPOKE_BAND)
+	return at < 0 ? null : segs[at]
+}
+
+function loadAvatarImages() {
+	if (!canvasNode) return
+	const keys: string[] = []
+	for (let i = 0; i < netNodes.length; i++) if (netNodes[i].useAvatar) keys.push(netNodes[i].key)
+	keys.push('libai')
+	for (let i = 0; i < keys.length; i++) {
+		const k = keys[i]
+		if (imgs[k]) continue
+		const img = canvasNode.createImage()
+		imgs[k] = img
+		img.onload = () => {
+			imgReady[k] = true
+			markDirty()
+		}
+		img.onerror = () => {
+			imgReady[k] = false
+			avatarFailed.value[k] = true
+			markDirty()
+		}
+		img.src = k === 'libai' ? FRIEND_CENTER_AVATAR : friendAvatarUrl(k)
+	}
+}
+
+function updateCanvasRect() {
+	// #ifdef MP-WEIXIN
+	uni.createSelectorQuery()
+		.select('#friendCanvas')
+		.boundingClientRect((rect: any) => {
+			if (rect) {
+				canvasRect.left = rect.left || 0
+				canvasRect.top = rect.top || 0
+				canvasRect.width = rect.width || canvasWidth
+				canvasRect.height = rect.height || canvasHeight
+			}
+		})
+		.exec()
+	// #endif
+}
+
+let initTries = 0
+
+function initCanvas() {
+	// #ifdef MP-WEIXIN
+	uni.createSelectorQuery()
+		.select('#friendCanvas')
+		.fields({ node: true, size: true, rect: true })
+		.exec((res: any) => {
+			if (!res || !res[0] || !res[0].node) {
+				// 分包页面首次进入时 canvas 节点可能还没挂上，重试比白屏强
+				if (initTries < 12) {
+					initTries++
+					setTimeout(initCanvas, 100)
+				}
+				return
+			}
+			initTries = 0
+			const canvas = res[0].node
+			canvasNode = canvas
+			canvasCtx = canvas.getContext('2d')
+			const sys = uni.getSystemInfoSync()
+			dpr = sys.pixelRatio || 1
+			canvasWidth = res[0].width || sys.windowWidth - 24
+			canvasHeight = res[0].height || 420
+			canvasRect.left = res[0].left || 0
+			canvasRect.top = res[0].top || 0
+			canvasRect.width = canvasWidth
+			canvasRect.height = canvasHeight
+			canvas.width = canvasWidth * dpr
+			canvas.height = canvasHeight * dpr
+			canvasCtx.scale(dpr, dpr)
+			buildLayout()
+			loadAvatarImages()
+			startLoop()
+		})
+	// #endif
+}
+
+function startLoop() {
+	if (rafId) return
+	const loop = () => {
+		applyPendingPersonFocus()
+		if (dirty) {
+			dirty = false
+			drawGraph()
+		}
+		rafId = canvasNode && canvasNode.requestAnimationFrame
+			? canvasNode.requestAnimationFrame(loop)
+			: setTimeout(loop, 33)
+	}
+	rafId = canvasNode && canvasNode.requestAnimationFrame ? canvasNode.requestAnimationFrame(loop) : setTimeout(loop, 33)
+}
+
+// 舆图行迹浮窗上的「人物卡」按钮：跨页用全局 ref 传，落到本页直接打开那个人
+function applyPendingPersonFocus() {
+	const k = takeFriendsPersonFocus()
+	if (k.length === 0) return
+	for (let i = 0; i < FRIEND_PROFILES.length; i++) {
+		if (FRIEND_PROFILES[i].key !== k) continue
+		openPerson(k)
+		markDirty()
+		return
+	}
+}
+
+interface Box {
+	x: number
+	y: number
+	w: number
+	h: number
+}
+
+const boxes: Box[] = []
+
+function textWidth(ctx: any, t: string, size: number, font: string): number {
+	let w = 0
+	if (ctx && ctx.measureText) {
+		ctx.font = font
+		const m = ctx.measureText(t)
+		if (m && m.width > 0) w = m.width
+	}
+	if (w <= 0) {
+		for (let i = 0; i < t.length; i++) w += t.charCodeAt(i) < 256 ? size * 0.55 : size
+	}
+	return w
+}
+
+function boxFits(b: Box): boolean {
+	if (b.x < 2 || b.y < 2 || b.x + b.w > canvasWidth - 2 || b.y + b.h > canvasHeight - 2) return false
+	for (let i = 0; i < boxes.length; i++) {
+		const o = boxes[i]
+		if (b.x < o.x + o.w + 2 && b.x + b.w + 2 > o.x && b.y < o.y + o.h + 2 && b.y + b.h + 2 > o.y) return false
+	}
+	return true
+}
+
+function clippedCircleImage(ctx: any, img: any, cx: number, cy: number, r: number) {
+	ctx.save()
+	ctx.beginPath()
+	ctx.arc(cx, cy, r, 0, Math.PI * 2)
+	ctx.closePath()
+	ctx.clip()
+	ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2)
+	ctx.restore()
+}
+
+// 小程序 canvas 的 setLineDash 不可靠，虚线一律按弧长手画
+function dashedCircle(ctx: any, cx: number, cy: number, r: number, dash: number, gap: number) {
+	const circumference = Math.PI * 2 * r
+	const step = dash + gap
+	const count = Math.max(1, Math.round(circumference / step))
+	const segAngle = (Math.PI * 2) / count
+	const dashAngle = segAngle * (dash / step)
+	ctx.beginPath()
+	for (let i = 0; i < count; i++) {
+		const a0 = i * segAngle
+		ctx.moveTo(cx + Math.cos(a0) * r, cy + Math.sin(a0) * r)
+		const steps = 6
+		for (let s = 1; s <= steps; s++) {
+			const a = a0 + dashAngle * (s / steps)
+			ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r)
+		}
+	}
+	ctx.stroke()
+}
+
+function drawGraph() {
+	const ctx = canvasCtx
+	if (!ctx) return
+	const zoom = camera.value.zoom
+	const cx = canvasWidth / 2 + camera.value.x
+	const cy = canvasHeight / 2 + camera.value.y
+
+	// 底：网页版 radialGradient #faf6ed → #f5edd6 → #ede4c8
+	const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(canvasWidth, canvasHeight) * 0.75)
+	g.addColorStop(0, '#faf6ed')
+	g.addColorStop(0.7, '#f5edd6')
+	g.addColorStop(1, '#ede4c8')
+	ctx.fillStyle = g
+	ctx.fillRect(0, 0, canvasWidth, canvasHeight)
+
+	if (netNodes.length === 0 || layoutW !== canvasWidth || layoutH !== canvasHeight) buildLayout()
+
+	const radii = ringRadii()
+
+	// 1. 三条轨道
+	ctx.strokeStyle = '#8b6f47'
+	ctx.lineWidth = 1.5
+	ctx.globalAlpha = 0.4
+	for (let i = 0; i < radii.length; i++) {
+		dashedCircle(ctx, cx, cy, radii[i] * zoom, 6, 6)
+	}
+	ctx.globalAlpha = 1
+
+	// 轨道名不画在 12 点方向：那里一定压着节点，改由画布下方的图例条承载
+
+	// 2. 引线：源里是统一金色细线；这里把透明度抬到小程序能稳定显示的量级
+	ctx.strokeStyle = '#c9a96e'
+	ctx.lineWidth = 1.2
+	ctx.globalAlpha = 0.5
+	for (let i = 0; i < netNodes.length; i++) {
+		const n = netNodes[i]
+		ctx.beginPath()
+		ctx.moveTo(cx, cy)
+		ctx.lineTo(cx + n.x * zoom, cy + n.y * zoom)
+		ctx.stroke()
+	}
+	ctx.globalAlpha = 1
+
+	// 2b. 同场连线：褐色实线，端点跟着两个圆盘当前位走（小程序 setLineDash 不可靠，一律实线）
+	ctx.strokeStyle = '#8a5a3c'
+	ctx.lineWidth = 1.5
+	ctx.globalAlpha = 0.7
+	for (let i = 0; i < etPeers.length; i++) {
+		const ai = nodeIdxByKey(etPeers[i].a)
+		const bi = nodeIdxByKey(etPeers[i].b)
+		if (ai < 0 || bi < 0) continue
+		ctx.beginPath()
+		ctx.moveTo(cx + netNodes[ai].x * zoom, cy + netNodes[ai].y * zoom)
+		ctx.lineTo(cx + netNodes[bi].x * zoom, cy + netNodes[bi].y * zoom)
+		ctx.stroke()
+	}
+	ctx.globalAlpha = 1
+
+	// 3. 中心李白：源里名字挂在圆盘下方 +68/+82，手机内圈只有 70 出头，会撞上正下方节点，
+	//    所以改成画像底边压一条绛色飘带，中心的可视半径只剩 cR+6
+	const cBase = centerRadius(radii[0])
+	const cR = cBase * zoom
+	ctx.beginPath()
+	ctx.arc(cx, cy, (cBase + 6) * zoom, 0, Math.PI * 2)
+	ctx.strokeStyle = '#c9a96e'
+	ctx.lineWidth = 3
+	ctx.stroke()
+	ctx.beginPath()
+	ctx.arc(cx, cy, (cBase + 2) * zoom, 0, Math.PI * 2)
+	ctx.strokeStyle = '#8b6f47'
+	ctx.lineWidth = 1
+	ctx.stroke()
+	ctx.beginPath()
+	ctx.arc(cx, cy, cR, 0, Math.PI * 2)
+	ctx.fillStyle = '#f5edd6'
+	ctx.fill()
+	if (imgReady['libai'] && !avatarFailed.value['libai']) {
+		clippedCircleImage(ctx, imgs['libai'], cx, cy, cR - 4 * zoom)
+	} else {
+		ctx.beginPath()
+		ctx.arc(cx, cy, cR, 0, Math.PI * 2)
+		ctx.fillStyle = '#8c3224'
+		ctx.fill()
+		ctx.font = 'bold ' + Math.round(cR * 0.7) + 'px serif'
+		ctx.fillStyle = '#f0cbb5'
+		ctx.textAlign = 'center'
+		ctx.textBaseline = 'middle'
+		ctx.fillText('白', cx, cy - cR * 0.18)
+	}
+	ctx.save()
+	ctx.beginPath()
+	ctx.arc(cx, cy, cR, 0, Math.PI * 2)
+	ctx.clip()
+	ctx.fillStyle = 'rgba(140, 50, 36, 0.86)'
+	ctx.fillRect(cx - cR, cy + cR - 17 * zoom, cR * 2, 17 * zoom)
+	ctx.restore()
+	ctx.textAlign = 'center'
+	ctx.textBaseline = 'alphabetic'
+	ctx.font = 'bold ' + Math.round(11 * zoom) + 'px serif'
+	ctx.fillStyle = '#ffffff'
+	ctx.fillText('李白 · 诗仙', cx, cy + cR - 5 * zoom)
+
+	// 5. 人物节点：先画圆盘，再按优先级排文字
+	//    50 个人名在 375 宽的圆里物理上放不下（外圈 26 个名字就需要 1100px 弧长），
+	//    所以套用舆图同一套防碰撞：按 内圈优先 的顺序给每个人找不重叠的落点，
+	//    放不下就不画，圆盘仍在（照样能点），放大后自动补回来
+	const NAME_H = 12
+	const SUB_H = 10
+	const ns = nodeScale()
+	const discR = 16 * zoom * ns
+	const ringR = discR + 3 * zoom * ns
+	boxes.length = 0
+	boxes.push({ x: cx - (cBase + 7) * zoom, y: cy - (cBase + 7) * zoom, w: (cBase + 7) * 2 * zoom, h: (cBase + 7) * 2 * zoom })
+	for (let i = 0; i < netNodes.length; i++) {
+		const n = netNodes[i]
+		if (!n.useAvatar) continue
+		boxes.push({ x: cx + n.x * zoom - ringR, y: cy + n.y * zoom - ringR, w: ringR * 2, h: ringR * 2 })
+	}
+	for (let i = 0; i < netNodes.length; i++) {
+		const n = netNodes[i]
+		if (!n.useAvatar) continue
+		const x = cx + n.x * zoom
+		const y = cy + n.y * zoom
+		if (x < -60 || x > canvasWidth + 60 || y < -60 || y > canvasHeight + 60) continue
+		ctx.beginPath()
+		ctx.arc(x, y, ringR, 0, Math.PI * 2)
+		ctx.strokeStyle = intimacyRingColor(n.profile.intimacy)
+		ctx.lineWidth = 2.5
+		ctx.stroke()
+		ctx.beginPath()
+		ctx.arc(x, y, discR + zoom * ns, 0, Math.PI * 2)
+		ctx.strokeStyle = '#8b6f47'
+		ctx.lineWidth = 0.8
+		ctx.stroke()
+		ctx.beginPath()
+		ctx.arc(x, y, discR, 0, Math.PI * 2)
+		ctx.fillStyle = '#f5edd6'
+		ctx.fill()
+		if (imgReady[n.key] && !avatarFailed.value[n.key]) {
+			clippedCircleImage(ctx, imgs[n.key], x, y, discR - 2 * zoom * ns)
+		} else {
+			ctx.font = 'bold ' + Math.max(9, Math.round(11.2 * zoom * ns)) + 'px serif'
+			ctx.fillStyle = '#8b6f47'
+			ctx.textAlign = 'center'
+			ctx.textBaseline = 'middle'
+			ctx.fillText(n.profile.zh.substring(0, 1), x, y + 1)
+			ctx.textBaseline = 'alphabetic'
+		}
+		// 按住谁就给谁一圈朱砂：手指底下的反馈，也告诉用户「跟随」正发生在谁身上
+		if (i === dragNode) {
+			ctx.beginPath()
+			ctx.arc(x, y, ringR + 4 * zoom, 0, Math.PI * 2)
+			ctx.strokeStyle = '#8c3224'
+			ctx.lineWidth = 2
+			ctx.stroke()
+		}
+	}
+	// 非头像节点在源里只有一行名字；名字被挤掉时会整块消失，所以补一个点保证可见可点
+	for (let i = 0; i < netNodes.length; i++) {
+		const n = netNodes[i]
+		if (n.useAvatar) continue
+		const x = cx + n.x * zoom
+		const y = cy + n.y * zoom
+		if (x < -20 || x > canvasWidth + 20 || y < -20 || y > canvasHeight + 20) continue
+		ctx.beginPath()
+		ctx.arc(x, y, 3, 0, Math.PI * 2)
+		ctx.fillStyle = intimacyRingColor(n.profile.intimacy)
+		ctx.globalAlpha = 0.85
+		ctx.fill()
+		ctx.globalAlpha = 1
+		if (i === dragNode) {
+			ctx.beginPath()
+			ctx.arc(x, y, 8, 0, Math.PI * 2)
+			ctx.strokeStyle = '#8c3224'
+			ctx.lineWidth = 2
+			ctx.stroke()
+		}
+	}
+
+	const order: number[] = []
+	for (let i = 0; i < netNodes.length; i++) if (netNodes[i].useAvatar) order.push(i)
+	for (let i = 0; i < netNodes.length; i++) if (!netNodes[i].useAvatar) order.push(i)
+	for (let oi = 0; oi < order.length; oi++) {
+		const n = netNodes[order[oi]]
+		const x = cx + n.x * zoom
+		const y = cy + n.y * zoom
+		if (x < -20 || x > canvasWidth + 20 || y < -20 || y > canvasHeight + 20) continue
+		const nameFont = n.useAvatar ? '600 10px serif' : '500 10px serif'
+		const nw = textWidth(ctx, n.profile.zh, 10, nameFont)
+		const sw = textWidth(ctx, n.profile.relation, 8, '8px sans-serif')
+		const edge = n.useAvatar ? ringR : 5
+		// 第一轮试「名字+关系」，实在挤不下退成只留名字；
+		// 位置按 下 / 上 / 右 / 左 / 再往外一档下 / 再往外一档上 依次试，谁不打架用谁
+		let placed = false
+		for (let pass = 0; pass < 2 && !placed; pass++) {
+			const withSub = pass === 0
+			const bh = withSub ? NAME_H + SUB_H : NAME_H
+			const bw = withSub ? (nw > sw ? nw : sw) : nw
+			const cands: Box[] = [
+				{ x: x - bw / 2, y: y + edge + 2, w: bw, h: bh },
+				{ x: x - bw / 2, y: y - edge - 2 - bh, w: bw, h: bh },
+				{ x: x + edge + 4, y: y - bh / 2, w: bw, h: bh },
+				{ x: x - edge - 4 - bw, y: y - bh / 2, w: bw, h: bh },
+				{ x: x - bw / 2, y: y + edge + 4 + bh, w: bw, h: bh },
+				{ x: x - bw / 2, y: y - edge - 4 - bh * 2, w: bw, h: bh }
+			]
+			for (let ci = 0; ci < cands.length; ci++) {
+				const b = cands[ci]
+				if (!boxFits(b)) continue
+				boxes.push(b)
+				const middle = ci < 2
+				ctx.textAlign = middle ? 'center' : (ci === 2 ? 'left' : 'right')
+				const tx = middle ? x : (ci === 2 ? b.x : b.x + bw)
+				ctx.font = nameFont
+				ctx.fillStyle = n.useAvatar ? '#2b2622' : '#5f584c'
+				ctx.fillText(n.profile.zh, tx, b.y + 10)
+				if (withSub) {
+					ctx.font = '8px sans-serif'
+					ctx.fillStyle = n.useAvatar ? '#8b6f47' : '#a69580'
+					ctx.fillText(n.profile.relation, tx, b.y + 10 + SUB_H)
+				}
+				ctx.textAlign = 'center'
+				placed = true
+				break
+			}
+		}
+	}
+}
+
+// ── 触控：拖节点 / 平移全景 / 双指缩放 / 点圆盘开人物卡 / 点连线开关系页 ──
+let lastX = 0
+let lastY = 0
+let startX = 0
+let startY = 0
+let startAt = 0
+let dragging = false
+let pinchDist = 0
+let tapEdge: NetSeg | null = null
+
+function localPoint(e: any) {
+	const t = e.touches && e.touches.length > 0 ? e.touches[0] : (e.changedTouches && e.changedTouches.length > 0 ? e.changedTouches[0] : null)
+	if (!t) return { x: 0, y: 0 }
+	const px = t.pageX !== undefined ? t.pageX : t.clientX
+	const py = t.pageY !== undefined ? t.pageY : t.clientY
+	return { x: px - canvasRect.left, y: py - canvasRect.top }
+}
+
+// 圆盘命中半径 24px（源里 SVG 只有 19px，手指太小）
+function hitNodeIndex(x: number, y: number): number {
+	const zoom = camera.value.zoom
+	const cx = canvasWidth / 2 + camera.value.x
+	const cy = canvasHeight / 2 + camera.value.y
+	const pts: NetXY[] = []
+	for (let i = 0; i < netNodes.length; i++) {
+		const p: NetXY = { x: cx + netNodes[i].x * zoom, y: cy + netNodes[i].y * zoom }
+		pts.push(p)
+	}
+	return hitPoint(x, y, pts, DISC_HIT)
+}
+
+function handleTouchStart(e: any) {
+	startAt = Date.now()
+	dragging = false
+	pinchDist = 0
+	dragNode = -1
+	dragW = []
+	tapEdge = null
+	if (e.touches.length === 1) {
+		const p = localPoint(e)
+		startX = p.x
+		startY = p.y
+		lastX = p.x
+		lastY = p.y
+		const ni = hitNodeIndex(p.x, p.y)
+		if (ni >= 0) {
+			dragNode = ni
+			dragW = dragWeights(ni)
+		} else {
+			// 中心圆盘压着所有放射线的端点，落在这里不许算「点线」，否则随手一按就跳页
+			const zoom = camera.value.zoom
+			const cx = canvasWidth / 2 + camera.value.x
+			const cy = canvasHeight / 2 + camera.value.y
+			const dc = Math.sqrt((p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy))
+			if (dc > (centerRadius(ringRadii()[0]) + CENTER_GUARD) * zoom) tapEdge = hitEdge(p.x, p.y)
+		}
+	} else if (e.touches.length >= 2) {
+		const dx = e.touches[0].x - e.touches[1].x
+		const dy = e.touches[0].y - e.touches[1].y
+		pinchDist = Math.sqrt(dx * dx + dy * dy)
+	}
+}
+
+function handleTouchMove(e: any) {
+	if (e.touches.length === 1) {
+		const p = localPoint(e)
+		if (Math.sqrt((p.x - startX) * (p.x - startX) + (p.y - startY) * (p.y - startY)) > 6) dragging = true
+		const dx = p.x - lastX
+		const dy = p.y - lastY
+		if (dragNode >= 0) {
+			// 按在圆盘上就是挪这个人，不是平移全景；跟随量按同场连线加权，回手就还原
+			if (dragging) moveNodes(dx / camera.value.zoom, dy / camera.value.zoom)
+		} else {
+			camera.value.x += dx
+			camera.value.y += dy
+		}
+		lastX = p.x
+		lastY = p.y
+		markDirty()
+	} else if (e.touches.length >= 2) {
+		dragging = true
+		const dx = e.touches[0].x - e.touches[1].x
+		const dy = e.touches[0].y - e.touches[1].y
+		const dist = Math.sqrt(dx * dx + dy * dy)
+		if (pinchDist > 0) {
+			const z = camera.value.zoom * (dist / pinchDist)
+			camera.value.zoom = Math.max(0.7, Math.min(2.2, z))
+			markDirty()
+		}
+		pinchDist = dist
+	}
+}
+
+function handleTouchEnd(e: any) {
+	const dur = Date.now() - startAt
+	if (!dragging && dur < 350 && pinchDist === 0) {
+		const ni = hitNodeIndex(startX, startY)
+		if (ni >= 0) {
+			openPerson(netNodes[ni].key)
+		} else if (tapEdge !== null) {
+			openRelation(tapEdge.key, tapEdge.entityId, tapEdge.via)
+		}
+	}
+	dragNode = -1
+	dragW = []
+	tapEdge = null
+	pinchDist = 0
+}
+
+onMounted(() => {
+	nextTick(() => {
+		setTimeout(() => {
+			initCanvas()
+		}, 60)
+	})
+})
+
+onShow(() => {
+	savedItems.value = readSaved()
+})
+
+onUnmounted(() => {
+	if (rafId && canvasNode && canvasNode.cancelAnimationFrame) {
+		canvasNode.cancelAnimationFrame(rafId)
+	} else if (rafId) {
+		clearTimeout(rafId)
+	}
+	rafId = null
+	canvasNode = null
+	canvasCtx = null
+})
+</script>
+
+<style>
+page {
+	width: 100%;
+	height: 100%;
+	background-color: #f6f1e6;
+	overflow: hidden;
+}
+
+.friends-page {
+	width: 100%;
+	height: 100%;
+	display: flex;
+	flex-direction: column;
+	background-color: #f6f1e6;
+	overflow: hidden;
+}
+
+.nav-bar {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+	padding: 12px 14px 6px 14px;
+	flex-shrink: 0;
+}
+
+.nav-btn-box {
+	width: 36px;
+	height: 36px;
+	background-color: rgba(255, 255, 255, 0.85);
+	border: 1px solid #d4c4a8;
+	border-radius: 10px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.nav-back-icon {
+	font-size: 19px;
+	color: #2b2622;
+	font-weight: bold;
+}
+
+.nav-map-icon {
+	font-size: 17px;
+}
+
+.nav-title {
+	font-size: 18px;
+	font-weight: bold;
+	font-family: serif;
+	color: #2b2622;
+	letter-spacing: 1px;
+}
+
+.tab-segment-box {
+	display: flex;
+	flex-direction: row;
+	align-self: center;
+	background-color: rgba(43, 38, 34, 0.06);
+	border-radius: 10px;
+	padding: 3px;
+	margin: 4px 0 0 0;
+	flex-shrink: 0;
+}
+
+.tab-pill {
+	padding: 7px 22px;
+	border-radius: 8px;
+	flex-shrink: 0;
+}
+
+.tab-pill-active {
+	background-color: #2b2622;
+}
+
+.tab-pill-text {
+	font-size: 13px;
+	color: #6b6560;
+}
+
+.tab-pill-text-active {
+	color: #f6f1e6;
+	font-weight: bold;
+}
+
+/* 视图 A */
+.network-view {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	padding: 0 14px;
+	overflow: hidden;
+}
+
+.network-intro {
+	display: flex;
+	flex-direction: column;
+	margin-bottom: 8px;
+}
+
+.intro-title {
+	font-size: 14px;
+	font-family: serif;
+	color: #5d554c;
+	font-weight: bold;
+}
+
+.intro-hint {
+	font-size: 11px;
+	color: #8b7a6e;
+	margin-top: 3px;
+}
+
+.network-canvas-box {
+	flex: 1;
+	border: 1px solid #d4c4a8;
+	border-radius: 16px;
+	background-color: #f5edd6;
+	overflow: hidden;
+}
+
+.friend-canvas {
+	width: 100%;
+	height: 100%;
+}
+
+.net-panorama-note {
+	padding: 6px 2px 0 2px;
+	flex-shrink: 0;
+}
+
+.net-panorama-note-text {
+	font-size: 10px;
+	color: #6b5a3c;
+	line-height: 15px;
+}
+
+.net-tools {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+	padding: 8px 0 2px 0;
+	flex-shrink: 0;
+}
+
+.net-tools-text {
+	font-size: 10px;
+	color: #8b7a6e;
+	flex: 1;
+	margin-right: 8px;
+}
+
+.net-reset {
+	height: 32px;
+	padding: 0 12px;
+	border-radius: 16px;
+	border: 1px solid #d4c4a8;
+	background-color: #faf6ec;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.net-reset-text {
+	font-size: 11px;
+	font-family: serif;
+	color: #8c3224;
+}
+
+.network-legend {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	justify-content: center;
+	padding: 9px 0 6px 0;
+}
+
+.legend-item {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	margin: 0 8px;
+}
+
+.legend-dot {
+	width: 12px;
+	height: 12px;
+	border-radius: 6px;
+	border: 2px solid #c9a96e;
+	margin-right: 5px;
+}
+
+.legend-text {
+	font-size: 11px;
+	color: #5d554c;
+}
+
+/* 视图 B */
+.list-view {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	padding: 0 14px;
+	overflow: hidden;
+}
+
+.filter-scroll {
+	width: 100%;
+	height: 34px;
+	flex-shrink: 0;
+}
+
+.filter-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+}
+
+.filter-btn {
+	padding: 6px 13px;
+	border-radius: 8px;
+	background-color: rgba(255, 255, 255, 0.85);
+	border: 1px solid rgba(43, 38, 34, 0.08);
+	margin-right: 7px;
+}
+
+.filter-btn-active {
+	background-color: #2b2622;
+	border: 1px solid #2b2622;
+}
+
+.filter-btn-text {
+	font-size: 12px;
+	color: #6b6560;
+}
+
+.filter-btn-text-active {
+	color: #f6f1e6;
+	font-weight: bold;
+}
+
+.list-scroll {
+	flex: 1;
+	margin-top: 8px;
+}
+
+.person-list {
+	display: flex;
+	flex-direction: column;
+	padding-bottom: 24px;
+}
+
+.person-card {
+	background-color: rgba(255, 255, 255, 0.85);
+	border: 1px solid rgba(43, 38, 34, 0.06);
+	border-radius: 14px;
+	padding: 13px;
+	margin-bottom: 10px;
+}
+
+.pc-head {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+}
+
+.pc-avatar-ring {
+	width: 52px;
+	height: 52px;
+	border-radius: 26px;
+	border: 3px solid #ffffff;
+	background-color: #c8956e;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+	flex-shrink: 0;
+}
+
+.pc-avatar {
+	width: 46px;
+	height: 46px;
+	border-radius: 23px;
+}
+
+.pc-avatar-fallback {
+	font-size: 20px;
+	color: #ffffff;
+	font-family: serif;
+}
+
+.pc-meta {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	margin-left: 11px;
+}
+
+.pc-name-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+}
+
+.pc-name {
+	font-size: 17px;
+	font-weight: bold;
+	font-family: serif;
+	color: #2b2622;
+	margin-right: 7px;
+}
+
+.pc-relation {
+	font-size: 11px;
+	padding: 2px 8px;
+	border-radius: 7px;
+}
+
+.pc-sub {
+	font-size: 11px;
+	color: #9b9590;
+	margin-top: 3px;
+}
+
+/* 名单行底部的档案号 + 形象短标：文字节点，不藏在 CSS 里 */
+.pc-idline {
+	font-size: 10px;
+	color: #6b5a3c;
+	margin-top: 3px;
+	letter-spacing: 0.3px;
+}
+
+.detail-idbar {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: space-between;
+	padding: 8px 10px;
+	margin-bottom: 12px;
+	background-color: #faf6ec;
+	border: 1px solid #d4c4a8;
+	border-radius: 6px;
+}
+
+.detail-idbar-no {
+	font-size: 12px;
+	font-family: monospace;
+	color: #8c3224;
+	letter-spacing: 1px;
+	flex-shrink: 0;
+}
+
+.detail-idbar-note {
+	font-size: 11px;
+	color: #6b5a3c;
+	margin-left: 8px;
+	flex: 1;
+}
+
+.pc-bar {
+	height: 6px;
+	border-radius: 3px;
+	background-color: rgba(43, 38, 34, 0.1);
+	overflow: hidden;
+	margin-top: 10px;
+}
+
+.pc-bar-fill {
+	height: 6px;
+	border-radius: 3px;
+}
+
+.pc-bar-label {
+	font-size: 11px;
+	color: #9b9590;
+	margin-top: 5px;
+}
+
+/* 弹层 */
+.modal-mask {
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	background-color: rgba(43, 38, 34, 0.6);
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	padding: 16px;
+}
+
+.modal-panel {
+	position: relative;
+	width: 100%;
+	max-height: 86%;
+	background-color: #f6f1e6;
+	border-radius: 20px;
+	overflow: hidden;
+}
+
+.modal-close {
+	position: absolute;
+	right: 14px;
+	top: 14px;
+	width: 34px;
+	height: 34px;
+	border-radius: 17px;
+	background-color: rgba(255, 255, 255, 0.9);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	z-index: 10;
+}
+
+.modal-close-icon {
+	font-size: 17px;
+	color: #2b2622;
+}
+
+.modal-body {
+	padding: 22px 18px 26px 18px;
+	max-height: 620px;
+}
+
+.detail-head {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	padding-bottom: 16px;
+	margin-bottom: 14px;
+	border-bottom: 2px solid rgba(43, 38, 34, 0.1);
+}
+
+.detail-avatar-ring {
+	width: 96px;
+	height: 96px;
+	border-radius: 48px;
+	border: 4px solid #ffffff;
+	background-color: #c8956e;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+	flex-shrink: 0;
+}
+
+.detail-avatar {
+	width: 88px;
+	height: 88px;
+	border-radius: 44px;
+}
+
+.detail-avatar-fallback {
+	font-size: 34px;
+	color: #ffffff;
+	font-family: serif;
+}
+
+.detail-title-group {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	margin-left: 14px;
+}
+
+.detail-name {
+	font-size: 24px;
+	font-weight: bold;
+	font-family: serif;
+	color: #2b2622;
+}
+
+.detail-relation {
+	font-size: 12px;
+	padding: 3px 11px;
+	border-radius: 8px;
+	align-self: flex-start;
+	margin-top: 5px;
+}
+
+.detail-intimacy {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	margin-top: 9px;
+}
+
+.intimacy-label {
+	font-size: 11px;
+	color: #9b9590;
+	margin-right: 6px;
+}
+
+.intimacy-track {
+	flex: 1;
+	height: 6px;
+	border-radius: 3px;
+	background-color: rgba(43, 38, 34, 0.1);
+	overflow: hidden;
+}
+
+.intimacy-fill {
+	height: 6px;
+	border-radius: 3px;
+}
+
+.intimacy-value {
+	font-size: 11px;
+	color: #9b9590;
+	margin-left: 6px;
+}
+
+.fact-row {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	margin-bottom: 8px;
+}
+
+.fact-cell {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	background-color: rgba(255, 255, 255, 0.6);
+	border-radius: 10px;
+	padding: 7px 10px;
+	flex: 1;
+	margin-right: 6px;
+}
+
+.fact-line {
+	display: flex;
+	flex-direction: row;
+	align-items: flex-start;
+	background-color: rgba(255, 255, 255, 0.6);
+	border-radius: 10px;
+	padding: 8px 10px;
+	margin-bottom: 6px;
+}
+
+.fact-k {
+	font-size: 11px;
+	color: #c8956e;
+	margin-right: 8px;
+	font-weight: bold;
+}
+
+.fact-v {
+	font-size: 12px;
+	color: #4a4540;
+	flex: 1;
+}
+
+.detail-section {
+	margin-top: 16px;
+}
+
+.section-title {
+	font-size: 16px;
+	font-weight: bold;
+	font-family: serif;
+	color: #2b2622;
+	border-left: 3px solid #c8956e;
+	padding-left: 10px;
+	margin-bottom: 10px;
+}
+
+.section-box {
+	background-color: rgba(255, 255, 255, 0.6);
+	border-radius: 12px;
+	padding: 13px;
+}
+
+.section-text {
+	font-size: 13px;
+	line-height: 22px;
+	color: #4a4540;
+}
+
+.interaction-list {
+	display: flex;
+	flex-direction: column;
+}
+
+.interaction-item {
+	display: flex;
+	flex-direction: row;
+	background-color: rgba(255, 255, 255, 0.6);
+	border-radius: 12px;
+	padding: 11px;
+	margin-bottom: 9px;
+}
+
+.interaction-year {
+	font-size: 13px;
+	font-weight: bold;
+	color: #c8956e;
+	width: 58px;
+	flex-shrink: 0;
+}
+
+.interaction-body {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+}
+
+.interaction-title {
+	font-size: 13px;
+	color: #2b2622;
+}
+
+.interaction-desc {
+	font-size: 12px;
+	line-height: 19px;
+	color: #6b6560;
+	margin-top: 4px;
+}
+
+.chip-row {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+}
+
+.chip {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	background-color: rgba(200, 149, 110, 0.15);
+	border-radius: 8px;
+	padding: 6px 11px;
+	margin: 0 7px 7px 0;
+}
+
+.chip-num {
+	font-size: 11px;
+	color: #ffffff;
+	background-color: #c8956e;
+	border-radius: 8px;
+	padding: 0 5px;
+	margin-right: 6px;
+}
+
+.chip-text {
+	font-size: 12px;
+	color: #c8956e;
+}
+
+.chip-dim {
+	color: #a69580;
+}
+
+.poem-list {
+	display: flex;
+	flex-direction: column;
+}
+
+.poem-item {
+	background-color: rgba(255, 255, 255, 0.7);
+	border-radius: 10px;
+	padding: 12px;
+	margin-bottom: 9px;
+}
+
+.poem-title {
+	font-size: 15px;
+	font-weight: bold;
+	font-family: serif;
+	color: #2b2622;
+}
+
+.poem-meta {
+	font-size: 12px;
+	color: #9b9590;
+	margin-top: 4px;
+}
+
+/* 分包内二级导航入口：横向可滚 + flex-shrink:0，窄屏靠滚动而不是压缩，
+   所以 pill 永远不会被切掉。刻意做得和上面的分段 tab 不一样（描边＋图标＋数量），
+   一眼能看出「这是去另一个页面」而不是「切本页视图」。 */
+.go-scroll {
+	width: 100%;
+	height: 44px;
+	flex-shrink: 0;
+}
+
+.go-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	height: 44px;
+	padding: 0 14px;
+}
+
+.go-pill {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	height: 30px;
+	padding: 0 12px;
+	margin-right: 8px;
+	border: 1px solid #d4c4a8;
+	border-radius: 15px;
+	background-color: #fdf8ec;
+	flex-shrink: 0;
+}
+
+.go-ico {
+	font-size: 13px;
+	color: #8a5a2b;
+	margin-right: 5px;
+}
+
+.go-text {
+	font-size: 13px;
+	color: #2b2622;
+}
+
+.go-count {
+	font-size: 11px;
+	color: #8a5a2b;
+	margin-left: 5px;
+}
+</style>

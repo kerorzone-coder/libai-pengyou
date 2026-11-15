@@ -1,0 +1,779 @@
+<template>
+	<view class="poem-page">
+		<!-- 顶栏：与朋友圈 / 关系 / 收藏页同一套自定义导航 -->
+		<view class="nav-bar">
+			<view class="nav-btn-box" @click="goBack">
+				<text class="nav-back-icon">←</text>
+			</view>
+			<text class="nav-title">大唐诗词馆</text>
+			<view class="nav-btn-box" @click="goToAtlas">
+				<text class="nav-map-icon">◎</text>
+			</view>
+		</view>
+
+		<!-- 分包内二级导航（P8：不动首页底部 5 tab）：整条横向可滚 + pill 不收缩。
+		     原来四枚 pill 挤在一条 overflow:hidden 的分段条里，最右那枚在 320/360 屏上会被切掉。 -->
+		<scroll-view class="go-scroll" scroll-x="true" show-scrollbar="false">
+			<view class="go-row">
+				<view class="go-pill" @click="goSection('network')">
+					<text class="go-ico">◈</text>
+					<text class="go-text">关系网络</text>
+				</view>
+				<view class="go-pill" @click="goSection('list')">
+					<text class="go-ico">☰</text>
+					<text class="go-text">人物列表</text>
+				</view>
+				<view class="go-pill go-pill-active">
+					<text class="go-ico go-ico-active">📜</text>
+					<text class="go-text go-text-active">大唐诗词馆</text>
+					<text class="go-count go-count-active">{{ totalRows }} 首</text>
+				</view>
+				<view class="go-pill" @click="goSaved">
+					<text class="go-ico">★</text>
+					<text class="go-text">我的收藏</text>
+					<text class="go-count">{{ savedTotal }} 条</text>
+				</view>
+			</view>
+		</scroll-view>
+
+		<!-- 搜索：诗名 / 作者 / 诗句 -->
+		<view class="search-box">
+			<view class="search-field">
+				<text class="search-icon">⌕</text>
+				<input class="search-input" v-model="query" placeholder="诗名 · 作者 · 诗句 · 地名" />
+				<view class="search-clear" v-if="query.length > 0" @click="clearQuery">
+					<text class="search-clear-icon">✕</text>
+				</view>
+			</view>
+			<text class="search-scope">{{ scopeNote }}</text>
+		</view>
+
+		<!-- 分类 chips（单一定义：行数与计数都出自 tierChips/categoryChips） -->
+		<scroll-view class="chip-scroll" scroll-x="true" show-scrollbar="false">
+			<view class="chip-row">
+				<view
+					v-for="(cp, cIdx) in catChips"
+					:key="cIdx"
+					class="chip"
+					:class="{ 'chip-active': cp.key === catKey }"
+					@click="pickCategory(cp.key)"
+				>
+					<text class="chip-dot" :style="{ backgroundColor: cp.figure }"></text>
+					<text class="chip-text" :class="{ 'chip-text-active': cp.key === catKey }">{{ cp.label }}{{ cp.count }}</text>
+				</view>
+			</view>
+		</scroll-view>
+
+		<scroll-view class="chip-scroll chip-scroll-tight" scroll-x="true" show-scrollbar="false">
+			<view class="chip-row">
+				<view
+					v-for="(tp, tIdx) in tChips"
+					:key="tIdx"
+					class="chip"
+					:class="{ 'chip-active': tp.key === tierKey }"
+					@click="pickTier(tp.key)"
+				>
+					<text class="chip-text" :class="{ 'chip-text-active': tp.key === tierKey }">{{ tp.label }}{{ tp.count }}</text>
+				</view>
+			</view>
+		</scroll-view>
+
+		<!-- 结果条：先说数出来的是几条，再说这一条是怎么数出来的 -->
+		<view class="result-bar" @click="toggleCensus">
+			<text class="result-count">{{ resultLabel }}</text>
+			<text class="result-toggle">{{ censusOpen ? '收起口径 ▲' : '数据口径 ▼' }}</text>
+		</view>
+		<view class="census-box" v-if="censusOpen">
+			<view class="census-row" v-for="(cs, sIdx) in census" :key="sIdx">
+				<text class="census-label">{{ cs.label }}</text>
+				<text class="census-value">{{ cs.value }}</text>
+			</view>
+			<text class="census-foot">{{ censusFoot }}</text>
+		</view>
+
+		<scroll-view class="poem-scroll" scroll-y="true">
+			<!-- 精选位：只在「什么都没筛」时出现。搜不到东西的时候它也在，见下方空态 -->
+			<view class="feature-box" v-if="showFeatured">
+				<text class="section-title">先读这些</text>
+				<text class="section-note">{{ featureNote }}</text>
+				<view class="feature-row" v-for="(fp, fIdx) in featured" :key="fIdx" @click="openPoem(fp.title)">
+					<text class="feature-no">{{ noShown(fp) }}</text>
+					<view class="feature-main">
+						<text class="feature-title">{{ fp.title }}</text>
+						<text class="feature-line">{{ fp.firstLine }}</text>
+					</view>
+					<text class="feature-go">›</text>
+				</view>
+			</view>
+
+			<!-- 卡片列表：i164 编辑排版，无底图 -->
+			<view class="card-list" v-if="results.length > 0">
+				<view class="pc-card" v-for="(r, rIdx) in results" :key="rIdx" @click="openPoem(r.title)">
+					<view class="pc-bar" :style="{ backgroundColor: r.categoryFigure }"></view>
+					<view class="pc-body">
+						<view class="pc-head">
+							<text class="pc-title">{{ r.title }}</text>
+							<text class="pc-tier" :style="{ color: tierColorOf(r.tier), borderColor: tierColorOf(r.tier) }">{{ tierLabelOf(r.tier) }}</text>
+						</view>
+						<text class="pc-meta">{{ noShown(r) }} · {{ r.yearShown }} · {{ r.authorShown }} · {{ r.form }}</text>
+						<text class="pc-line" v-if="r.lineCount > 0">{{ r.firstLine }}</text>
+						<!-- 存目卡不给正文，只说它缺什么；这里空着就是验收要防的「看起来像空白页」 -->
+						<text class="pc-todo" v-else>{{ r.tierNote }}</text>
+						<view class="pc-tags">
+							<text class="pc-tag" :style="{ color: r.categoryInk }">{{ r.categoryZh }}</text>
+							<text class="pc-tag pc-tag-theme" v-if="r.theme.length > 0">{{ r.theme }}</text>
+							<text class="pc-tag pc-tag-dim">{{ r.placeShown }}</text>
+							<text class="pc-tag pc-tag-dim">{{ r.evidenceShown }}</text>
+						</view>
+					</view>
+				</view>
+			</view>
+
+			<!-- 搜不到：给出口，不停在「无结果」三个字上 -->
+			<view class="empty-box" v-if="results.length === 0">
+				<text class="empty-title">这一筛没有命中</text>
+				<text class="empty-note">{{ emptyNote }}</text>
+				<view class="empty-btn" @click="resetFilters">
+					<text class="empty-btn-text">清掉筛选，看全部 {{ totalRows }} 条</text>
+				</view>
+				<view class="empty-list" v-if="suggestions.length > 0">
+					<text class="empty-list-title">读得到的这几首，先看看</text>
+					<view class="empty-row" v-for="(sg, gIdx) in suggestions" :key="gIdx" @click="openPoem(sg.title)">
+						<text class="empty-row-title">{{ sg.title }}</text>
+						<text class="empty-row-line">{{ sg.firstLine }}</text>
+					</view>
+				</view>
+			</view>
+
+			<view class="poem-foot">
+				<text class="poem-foot-text">{{ footNote }}</text>
+			</view>
+		</scroll-view>
+	</view>
+</template>
+
+<script setup lang="ts">
+import { ref, computed } from 'vue'
+import {
+	PoemRow, poemCatalog, searchPoems, categoryChips, tierChips,
+	featuredPoems, censusLines, tierLabel, tierInk, SEARCH_SCOPE_NOTE,
+	poemConflicts, TIER_FULL
+} from '../../common/libai_poems'
+import { CARD_SPEC } from '../../common/libai_schema'
+import { SavedItem, readSaved } from '../../common/libai_saved'
+
+const query = ref('')
+const catKey = ref('all')
+const tierKey = ref('all')
+const censusOpen = ref(false)
+const savedItems = ref<SavedItem[]>([])
+
+const allRows = poemCatalog()
+const catChips = categoryChips()
+const tChips = tierChips()
+const census = censusLines()
+
+const totalRows = computed((): number => allRows.length)
+const savedTotal = computed((): number => savedItems.value.length)
+const results = computed((): PoemRow[] => searchPoems(query.value, catKey.value, tierKey.value))
+
+const showFeatured = computed((): boolean => query.value.length === 0 && catKey.value === 'all' && tierKey.value === 'all')
+const featured = computed((): PoemRow[] => featuredPoems(6))
+
+/** 空态推荐：只给读得到全文的，筛完一条都不剩时也不给「去别处看看」这种没出口的话 */
+const suggestions = computed((): PoemRow[] => featuredPoems(5))
+
+const resultLabel = computed((): string => {
+	const n = results.value.length
+	if (query.value.length > 0) return '“' + trimQuote(query.value) + '” 命中 ' + n.toString() + ' 条'
+	if (catKey.value !== 'all' || tierKey.value !== 'all') return '当前筛选 ' + n.toString() + ' 条'
+	return '共 ' + n.toString() + ' 条诗目'
+})
+
+const scopeNote = SEARCH_SCOPE_NOTE
+const featureNote = '只有本项目诗词表收了正文的才进这一列；其余条目在下面按层级标明缺什么。'
+
+const censusFoot = computed((): string => {
+	const cf = poemConflicts()
+	return '口径来源：本集 + 事件表 + 交往事件 + 人物档案 + 场景纪事五个结构化字段，逐条挂出处，不手抄。'
+		+ (cf.length > 0 ? '当前有 ' + cf.length.toString() + ' 条数据自相矛盾，见详情页「待校订」。' : '当前没有自相矛盾的作者归属。')
+})
+
+const emptyNote = computed((): string => {
+	if (query.value.length > 0) {
+		return '这 ' + totalRows.value.toString() + ' 条里没搜到「' + trimQuote(query.value) + '」。'
+			+ '本馆只收项目数据里真出现过的诗题与句子，没收到不等于李白没写过——是全量校订（阶段 4）还没做完。'
+	}
+	return '这一组筛选条件下暂时没有条目。'
+})
+
+const footNote = computed((): string => {
+	const f = allRows.filter((r: PoemRow): boolean => r.tier === TIER_FULL).length
+	return '卡片版式：i164 档案版（无底图 · 语义色标分类 · 行距 ' + CARD_SPEC.bodyLineHeight.toString() + ' · 圆角 ' + CARD_SPEC.radius.toString() + 'px）。'
+		+ '本页 ' + totalRows.value.toString() + ' 条里 ' + f.toString() + ' 条有全文，其余标明摘句或存目。'
+})
+
+function trimQuote(s: string): string {
+	return s.length > 12 ? s.substring(0, 12) + '…' : s
+}
+
+function noShown(r: PoemRow): string {
+	return r.no.length > 0 ? r.no : '编号待补'
+}
+
+function tierLabelOf(tier: string): string {
+	return tierLabel(tier)
+}
+
+function tierColorOf(tier: string): string {
+	return tierInk(tier)
+}
+
+function pickCategory(key: string): void {
+	catKey.value = key
+}
+
+function pickTier(key: string): void {
+	tierKey.value = key
+}
+
+function clearQuery(): void {
+	query.value = ''
+}
+
+function resetFilters(): void {
+	query.value = ''
+	catKey.value = 'all'
+	tierKey.value = 'all'
+}
+
+function toggleCensus(): void {
+	censusOpen.value = !censusOpen.value
+}
+
+function openPoem(title: string): void {
+	uni.navigateTo({ url: '/friends/pages/poem?title=' + encodeURIComponent(title) })
+}
+
+function goBack(): void {
+	uni.navigateBack()
+}
+
+function goToAtlas(): void {
+	uni.reLaunch({ url: '/pages/index/index' })
+}
+
+function goSection(tab: string): void {
+	uni.navigateTo({ url: '/friends/pages/friends?tab=' + tab })
+}
+
+function goSaved(): void {
+	uni.navigateTo({ url: '/friends/pages/saved' })
+}
+
+onShow(() => {
+	savedItems.value = readSaved()
+})
+</script>
+
+<style>
+.poem-page {
+	width: 100%;
+	height: 100%;
+	display: flex;
+	flex-direction: column;
+	background-color: #f6f1e6;
+	overflow: hidden;
+}
+
+.nav-bar {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+	padding: 12px 14px 6px 14px;
+	flex-shrink: 0;
+}
+
+.nav-btn-box {
+	width: 36px;
+	height: 36px;
+	background-color: rgba(255, 255, 255, 0.85);
+	border: 1px solid #d4c4a8;
+	border-radius: 10px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.nav-back-icon {
+	font-size: 19px;
+	color: #2b2622;
+	font-weight: bold;
+}
+
+.nav-map-icon {
+	font-size: 17px;
+	color: #2b2622;
+}
+
+.nav-title {
+	font-size: 18px;
+	font-weight: bold;
+	font-family: serif;
+	color: #2b2622;
+	letter-spacing: 1px;
+}
+
+/* 分包内二级导航：与 friends / person / saved 三页同一套。
+   uni-app x 没有组件层可抽，样式每页各写一份——改一条要改四页。 */
+.go-scroll {
+	width: 100%;
+	height: 44px;
+	flex-shrink: 0;
+}
+
+.go-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	height: 44px;
+	padding: 0 14px;
+}
+
+.go-pill {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	height: 30px;
+	padding: 0 12px;
+	margin-right: 8px;
+	border: 1px solid #d4c4a8;
+	border-radius: 15px;
+	background-color: #fdf8ec;
+	flex-shrink: 0;
+}
+
+.go-pill-active {
+	background-color: #2b2622;
+	border-color: #2b2622;
+}
+
+.go-ico {
+	font-size: 13px;
+	color: #8a5a2b;
+	margin-right: 5px;
+}
+
+.go-ico-active {
+	color: #d8b26a;
+}
+
+.go-text {
+	font-size: 13px;
+	color: #2b2622;
+}
+
+.go-text-active {
+	font-size: 13px;
+	color: #f6f1e6;
+	font-weight: bold;
+}
+
+.go-count {
+	font-size: 11px;
+	color: #8a5a2b;
+	margin-left: 5px;
+}
+
+.go-count-active {
+	color: #d8b26a;
+}
+
+.search-box {
+	padding: 0 14px 8px 14px;
+	flex-shrink: 0;
+}
+
+.search-field {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	background-color: #fffaf0;
+	border: 1px solid #d4c4a8;
+	border-radius: 10px;
+	padding: 0 10px;
+	height: 42px;
+}
+
+.search-icon {
+	font-size: 16px;
+	color: #8a7f72;
+	margin-right: 8px;
+}
+
+.search-input {
+	flex: 1;
+	font-size: 14px;
+	color: #2b2622;
+	height: 40px;
+}
+
+.search-clear {
+	width: 26px;
+	height: 26px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.search-clear-icon {
+	font-size: 13px;
+	color: #8a7f72;
+}
+
+.search-scope {
+	font-size: 11px;
+	color: #7a7166;
+	margin-top: 6px;
+	line-height: 16px;
+}
+
+.chip-scroll {
+	width: 100%;
+	height: 34px;
+	flex-shrink: 0;
+}
+
+.chip-scroll-tight {
+	height: 32px;
+	margin-bottom: 6px;
+}
+
+.chip-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	padding: 0 12px;
+}
+
+.chip {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	height: 26px;
+	padding: 0 10px;
+	margin-right: 6px;
+	border: 1px solid #d4c4a8;
+	border-radius: 13px;
+	background-color: rgba(255, 250, 240, 0.9);
+}
+
+.chip-active {
+	background-color: #2b2622;
+	border-color: #2b2622;
+}
+
+.chip-dot {
+	width: 7px;
+	height: 7px;
+	border-radius: 4px;
+	margin-right: 6px;
+}
+
+.chip-text {
+	font-size: 12px;
+	color: #4a443d;
+	white-space: nowrap;
+}
+
+.chip-text-active {
+	color: #f6f1e6;
+	font-weight: bold;
+}
+
+.result-bar {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+	padding: 8px 14px;
+	background-color: rgba(43, 38, 34, 0.04);
+	flex-shrink: 0;
+}
+
+.result-count {
+	font-size: 12px;
+	color: #2b2622;
+	font-weight: bold;
+}
+
+.result-toggle {
+	font-size: 11px;
+	color: #8a5a2b;
+}
+
+.census-box {
+	padding: 8px 14px 10px 14px;
+	background-color: #efe7d7;
+	border-bottom: 1px solid #d4c4a8;
+	flex-shrink: 0;
+}
+
+.census-row {
+	display: flex;
+	flex-direction: row;
+	margin-bottom: 3px;
+}
+
+.census-label {
+	width: 62px;
+	font-size: 11px;
+	color: #7a7166;
+}
+
+.census-value {
+	flex: 1;
+	font-size: 11px;
+	color: #3a352f;
+	line-height: 17px;
+}
+
+.census-foot {
+	font-size: 11px;
+	color: #6b6560;
+	line-height: 17px;
+	margin-top: 4px;
+}
+
+.poem-scroll {
+	flex: 1;
+	width: 100%;
+}
+
+.feature-box {
+	padding: 10px 14px 4px 14px;
+}
+
+.section-title {
+	font-size: 14px;
+	font-weight: bold;
+	font-family: serif;
+	color: #2b2622;
+}
+
+.section-note {
+	font-size: 11px;
+	color: #7a7166;
+	line-height: 17px;
+	margin-top: 3px;
+}
+
+.feature-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	padding: 9px 0;
+	border-bottom: 1px solid rgba(212, 196, 168, 0.55);
+}
+
+.feature-no {
+	width: 58px;
+	font-size: 10px;
+	color: #8a7f72;
+}
+
+.feature-main {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+}
+
+.feature-title {
+	font-size: 14px;
+	color: #2b2622;
+	font-family: serif;
+	font-weight: bold;
+}
+
+.feature-line {
+	font-size: 12px;
+	color: #6b6560;
+	margin-top: 2px;
+}
+
+.feature-go {
+	font-size: 18px;
+	color: #b0a696;
+}
+
+.card-list {
+	padding: 6px 14px 4px 14px;
+}
+
+.pc-card {
+	display: flex;
+	flex-direction: row;
+	background-color: #fffaf0;
+	border: 1px solid #d4c4a8;
+	border-radius: 14px;
+	margin-bottom: 10px;
+	overflow: hidden;
+}
+
+.pc-bar {
+	width: 4px;
+	flex-shrink: 0;
+}
+
+.pc-body {
+	flex: 1;
+	padding: 11px 12px 12px 12px;
+	display: flex;
+	flex-direction: column;
+}
+
+.pc-head {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+}
+
+.pc-title {
+	flex: 1;
+	font-size: 17px;
+	font-family: serif;
+	font-weight: bold;
+	color: #23201c;
+	letter-spacing: 0.5px;
+}
+
+.pc-tier {
+	font-size: 10px;
+	border-width: 1px;
+	border-style: solid;
+	border-radius: 9px;
+	padding: 1px 7px;
+	margin-left: 8px;
+}
+
+.pc-meta {
+	font-size: 11px;
+	color: #7a7166;
+	margin-top: 4px;
+}
+
+.pc-line {
+	font-size: 14px;
+	color: #45403a;
+	line-height: 25px;
+	margin-top: 8px;
+	font-family: serif;
+}
+
+.pc-todo {
+	font-size: 12px;
+	color: #8a7f72;
+	line-height: 22px;
+	margin-top: 8px;
+	background-color: rgba(43, 38, 34, 0.04);
+	border-radius: 8px;
+	padding: 7px 9px;
+}
+
+.pc-tags {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	margin-top: 9px;
+}
+
+.pc-tag {
+	font-size: 11px;
+	margin-right: 7px;
+	margin-bottom: 3px;
+	padding: 2px 7px;
+	border-radius: 7px;
+	background-color: rgba(43, 38, 34, 0.05);
+}
+
+.pc-tag-theme {
+	color: #8a5a2b;
+}
+
+.pc-tag-dim {
+	color: #7a7166;
+}
+
+.empty-box {
+	padding: 18px 14px 6px 14px;
+	display: flex;
+	flex-direction: column;
+}
+
+.empty-title {
+	font-size: 15px;
+	font-family: serif;
+	font-weight: bold;
+	color: #2b2622;
+}
+
+.empty-note {
+	font-size: 12px;
+	color: #6b6560;
+	line-height: 20px;
+	margin-top: 5px;
+}
+
+.empty-btn {
+	margin-top: 10px;
+	align-self: flex-start;
+	background-color: #2b2622;
+	border-radius: 10px;
+	padding: 8px 14px;
+}
+
+.empty-btn-text {
+	font-size: 12px;
+	color: #f6f1e6;
+}
+
+.empty-list {
+	margin-top: 14px;
+}
+
+.empty-list-title {
+	font-size: 12px;
+	color: #7a7166;
+}
+
+.empty-row {
+	padding: 8px 0;
+	border-bottom: 1px solid rgba(212, 196, 168, 0.5);
+	display: flex;
+	flex-direction: column;
+}
+
+.empty-row-title {
+	font-size: 14px;
+	color: #2b2622;
+	font-family: serif;
+}
+
+.empty-row-line {
+	font-size: 11px;
+	color: #7a7166;
+	margin-top: 2px;
+}
+
+.poem-foot {
+	padding: 10px 14px 26px 14px;
+}
+
+.poem-foot-text {
+	font-size: 11px;
+	color: #8a7f72;
+	line-height: 18px;
+}
+</style>

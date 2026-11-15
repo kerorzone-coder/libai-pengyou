@@ -1,0 +1,1365 @@
+<template>
+	<view class="rel-page">
+		<view class="nav-bar">
+			<view class="nav-btn-box" @click="goBack">
+				<text class="nav-back-icon">←</text>
+			</view>
+			<text class="nav-title">关系详情</text>
+			<view class="nav-btn-box" @click="goToAtlas">
+				<text class="nav-map-icon">◎</text>
+			</view>
+		</view>
+
+		<scroll-view class="rel-scroll" scroll-y="true" :scroll-into-view="scrollTarget" scroll-with-animation="true">
+			<!-- 关系头：两人并置 + 档案号 + 圈层与亲密度 -->
+			<view class="pair-head" v-if="rel">
+				<view class="pair-row">
+					<view class="pair-person" @click="openSelf('libai')">
+						<image class="pair-avatar" :src="libaiAvatar" mode="aspectFill" />
+						<text class="pair-name">李白</text>
+						<text class="pair-role">传主</text>
+						<text class="pair-ptag">{{ portraitTag }}</text>
+					</view>
+					<view class="pair-link">
+						<view class="pair-line"></view>
+						<text class="pair-link-text">↔</text>
+					</view>
+					<view class="pair-person" @click="openPerson(rel.friendKey)">
+						<image class="pair-avatar" :src="friendAvatar" mode="aspectFill" />
+						<text class="pair-name">{{ rel.zh }}</text>
+						<text class="pair-role">{{ rel.relationTag }}</text>
+						<text class="pair-ptag">{{ portraitTag }}</text>
+					</view>
+				</view>
+
+				<view class="pair-no">
+					<text class="pair-no-text">{{ rel.relationId }} · {{ rel.archiveNo }} · {{ rel.circleLabel }}</text>
+				</view>
+
+				<view class="pair-meta">
+					<view class="pm-cell">
+						<text class="pm-k">关系性质</text>
+						<text class="pm-v" :class="{ 'pm-v-dim': rel.relationTypeKey.length === 0 }">{{ rel.relationTypeZh }}</text>
+					</view>
+					<view class="pm-cell pm-gap">
+						<text class="pm-k">所见相见</text>
+						<text class="pm-v">{{ rel.meetingCount }} 次</text>
+					</view>
+					<view class="pm-cell pm-gap">
+						<text class="pm-k">本页事件</text>
+						<text class="pm-v">{{ rel.stats.interactionShown }} / {{ rel.stats.interactionTotal }}</text>
+					</view>
+				</view>
+
+				<view class="pm-bar-row">
+					<text class="pm-bar-k">亲密度</text>
+					<view class="pm-bar-track">
+						<view class="pm-bar-fill" :style="{ width: rel.intimacy + '%', backgroundColor: relationColor(rel.relationTag) }"></view>
+					</view>
+					<text class="pm-bar-num">{{ rel.intimacy }}</text>
+				</view>
+
+				<view class="pair-status">
+					<text class="pair-status-text">{{ rel.statusText }}</text>
+				</view>
+			</view>
+
+			<!-- 关系简介 -->
+			<view class="rel-section" v-if="rel">
+				<text class="rs-title">关系简介</text>
+				<view class="rs-box">
+					<text class="rs-text">{{ rel.summary }}</text>
+					<text class="rs-sub">生卒 {{ rel.spanText }} · {{ rel.birthplace }}</text>
+					<text class="rs-note">口径：简介只由档案字段与本页事件数拼出，不复述未经校订的故事文句。</text>
+				</view>
+			</view>
+
+			<!-- 交往时间线 -->
+			<view class="rel-section" v-if="rel">
+				<view class="rs-head-row">
+					<text class="rs-title">交往时间线</text>
+					<text class="rs-count">{{ timeline.length }} 条</text>
+				</view>
+				<view class="tl-focus-hint" v-if="focusHintText.length > 0">
+					<text class="tl-focus-hint-text">{{ focusHintText }}</text>
+				</view>
+				<view class="tl-empty" v-if="timeline.length === 0">
+					<text class="tl-empty-text">交往事件表里没有李白与{{ rel.zh }}同场的条目。{{ rel.zh }}的行迹与赠答只能回档案字段与诗题里找——本页不编事件凑数。</text>
+				</view>
+				<view class="tl-item" :id="'tl-' + iIdx" :class="{ 'tl-item-focus': it.entityId === focusId }" v-for="(it, iIdx) in timeline" :key="iIdx">
+					<view class="tl-rail">
+						<view class="tl-dot" :style="{ backgroundColor: it.figure }"></view>
+						<view class="tl-stem" v-if="iIdx < timeline.length - 1"></view>
+					</view>
+					<view class="tl-body">
+						<view class="tl-top">
+							<text class="tl-year">{{ it.yearShown }}</text>
+							<view class="tl-badge" :style="{ borderColor: it.ink }">
+								<text class="tl-badge-text" :style="{ color: it.ink }">{{ it.levelLabel }}</text>
+							</view>
+						</view>
+						<text class="tl-era" v-if="it.eraShown.length > 0">{{ it.eraShown }} · {{ it.tpLabel }}</text>
+						<text class="tl-name">{{ it.titleZh }}</text>
+						<text class="tl-desc">{{ it.descZh }}</text>
+
+						<view class="tl-line" v-if="it.placeShown.length > 0">
+							<text class="tl-line-k">地点</text>
+							<text class="tl-line-v">{{ it.placeShown }}（{{ it.placePrecisionLabel }}）</text>
+							<view class="tl-act" v-if="it.placePlottable" @click="focusPlace(it)">
+								<text class="tl-act-text">在舆图定位</text>
+							</view>
+							<text class="tl-act-off" v-else>不落点</text>
+						</view>
+						<view class="tl-line" v-else>
+							<text class="tl-line-k">地点</text>
+							<text class="tl-line-v tl-v-dim">地点待考（注记未给地名）</text>
+						</view>
+
+						<view class="tl-chips" v-if="it.poemTitles.length > 0">
+							<view class="tl-chip" v-for="(pt, pIdx) in it.poemTitles" :key="pIdx" @click="openPoem(pt)">
+								<text class="tl-chip-text">{{ pt }}</text>
+							</view>
+						</view>
+
+						<view class="tl-chips" v-if="it.others.length > 0">
+							<view class="tl-chip tl-chip-peer" v-for="(op, oIdx) in it.others" :key="oIdx" @click="openPeer(op)">
+								<text class="tl-chip-text">{{ op.zh }}{{ op.linkable ? '' : '（无档案）' }}</text>
+							</view>
+						</view>
+
+						<view class="tl-src">
+							<text class="tl-line-k">史料来源</text>
+							<text class="tl-line-v" :class="{ 'tl-v-pending': it.sourceText.length === 0 }">{{ it.sourceText.length > 0 ? it.sourceText : '考订中' }}</text>
+						</view>
+						<text class="tl-note" v-if="it.note.length > 0">考订：{{ it.note }}</text>
+						<view class="tl-act tl-act-wide" v-if="it.sceneId.length > 0" @click="focusScene(it)">
+							<text class="tl-act-text">在舆图看这一幕</text>
+						</view>
+					</view>
+				</view>
+			</view>
+
+			<!-- 关联内容四行 -->
+			<view class="rel-section" v-if="rel">
+				<view class="rs-head-row">
+					<text class="rs-title">关联内容</text>
+					<text class="rs-count">{{ rel.rows.length }} 行 · 待补 {{ rel.stats.pendingRows }} 行</text>
+				</view>
+
+				<!-- 行 1 相关人物 -->
+				<view class="rc-block">
+					<view class="rc-head">
+						<text class="rc-label">{{ rows[0].label }}</text>
+						<text class="rc-num">{{ rows[0].count }} {{ rows[0].unit }}</text>
+					</view>
+					<text class="rc-caption">{{ rows[0].caption }}</text>
+					<view class="rc-chips" v-if="peers.length > 0">
+						<view class="rc-peer" v-for="(pr, prIdx) in peers" :key="prIdx" @click="openRelation(pr)">
+							<image class="rc-peer-avatar" v-if="pr.avatarUrl.length > 0" :src="pr.avatarUrl" mode="aspectFill" />
+							<view class="rc-peer-body">
+								<text class="rc-peer-name">{{ pr.zh }}</text>
+								<text class="rc-peer-meta">{{ pr.no.length > 0 ? pr.no : '编号待补' }} · {{ pr.relation }} · 同场 {{ pr.fromIndexes.length }} 事</text>
+								<text class="rc-peer-tag" v-if="pr.avatarUrl.length > 0">{{ portraitTag }}</text>
+							</view>
+							<text class="rc-arrow">⟶</text>
+						</view>
+					</view>
+					<view class="rc-src">
+						<text class="rc-src-k">史料来源</text>
+						<text class="rc-src-v" :class="{ 'tl-v-pending': rows[0].sourcePending }">{{ rows[0].sourceText.length > 0 ? rows[0].sourceText : '考订中' }}</text>
+					</view>
+				</view>
+
+				<!-- 行 2 共同活动地点 -->
+				<view class="rc-block">
+					<view class="rc-head">
+						<text class="rc-label">{{ rows[1].label }}</text>
+						<text class="rc-num">{{ rows[1].count }} {{ rows[1].unit }}</text>
+					</view>
+					<text class="rc-caption">{{ rows[1].caption }}</text>
+					<view class="rc-chips" v-if="places.length > 0">
+						<view class="rc-place" v-for="(pl, plIdx) in places" :key="plIdx" @click="focusRelationPlace(pl)">
+							<text class="rc-place-name" :class="{ 'rc-place-dim': !pl.plottable }">{{ pl.name }}</text>
+							<text class="rc-place-meta">{{ pl.precisionLabel }}{{ pl.plottable ? ' · 可定位' : ' · 只出文字' }}</text>
+							<text class="rc-place-note" v-if="!pl.plottable">{{ pl.note }}</text>
+						</view>
+					</view>
+					<view class="rc-src">
+						<text class="rc-src-k">史料来源</text>
+						<text class="rc-src-v" :class="{ 'tl-v-pending': rows[1].sourcePending }">{{ rows[1].sourceText.length > 0 ? rows[1].sourceText : '考订中' }}</text>
+					</view>
+				</view>
+
+				<!-- 行 3 交游相关诗作 -->
+				<view class="rc-block">
+					<view class="rc-head">
+						<text class="rc-label">{{ rows[2].label }}</text>
+						<text class="rc-num">{{ rows[2].count }} {{ rows[2].unit }}</text>
+					</view>
+					<text class="rc-caption">{{ rows[2].caption }}</text>
+					<view class="rc-poem" v-for="(pm, pmIdx) in poems" :key="pmIdx" @click="openPoem(pm.title)">
+						<view class="rc-poem-body">
+							<text class="rc-poem-title">{{ pm.title }}</text>
+							<text class="rc-poem-meta">{{ poemMetaShown(pm) }}</text>
+							<text class="rc-poem-sub" v-if="pm.hasText">{{ pm.place.length > 0 ? pm.place + ' · ' : '' }}全文 {{ pm.lineCount }} 句</text>
+							<text class="rc-poem-sub rc-poem-miss" v-else>{{ poemTierNote(pm.title) }}</text>
+						</view>
+						<text class="rc-star" :class="{ 'rc-star-on': poemSaved(pm.title) }" @click.stop="askPoemSave(pm.title)">{{ poemSaved(pm.title) ? '★' : '☆' }}</text>
+						<text class="rc-arrow">⟶</text>
+					</view>
+					<view class="rc-src">
+						<text class="rc-src-k">史料来源</text>
+						<text class="rc-src-v" :class="{ 'tl-v-pending': rows[2].sourcePending }">{{ rows[2].sourceText.length > 0 ? rows[2].sourceText : '考订中' }}</text>
+					</view>
+				</view>
+
+				<!-- 行 4 史料来源 -->
+				<view class="rc-block">
+					<view class="rc-head">
+						<text class="rc-label">{{ rows[3].label }}</text>
+						<text class="rc-num">{{ rows[3].count }} {{ rows[3].unit }}</text>
+					</view>
+					<text class="rc-caption">{{ rows[3].caption }}</text>
+					<view class="rc-src-item" v-for="(sr, srIdx) in sources" :key="srIdx">
+						<view class="rc-src-top">
+							<text class="rc-src-id">{{ sr.id }}</text>
+							<text class="rc-src-title">{{ sr.title }}</text>
+						</view>
+						<text class="rc-src-meta">{{ sr.compiler }} · {{ sr.dynasty }}{{ sr.yearShown.length > 0 ? ' · ' + sr.yearShown : '' }} · {{ sr.typeLabel }}</text>
+						<text class="rc-src-meta">{{ sr.contemporaneous ? '同时代材料' : '后世材料' }} · 本页引用 {{ sr.claimCount }} 条主张</text>
+						<view class="rc-src-bar">
+							<view class="rc-src-dot" :style="{ backgroundColor: sr.figure }"></view>
+							<text class="rc-src-lvl" :style="{ color: sr.ink }">{{ sr.levelLabel }}</text>
+						</view>
+					</view>
+					<text class="rc-empty" v-if="sources.length === 0">本页还没有主张可引——所有条目都要等史料校订后才谈得上出处。</text>
+				</view>
+			</view>
+
+			<!-- 底部：编号与口径说明 + 出口 -->
+			<view class="rel-foot" v-if="rel">
+				<text class="rf-text">编号口径：关系号由 relationArchiveNo() 按人物档案原序发出，页面上不自己补零拼号；传主李白本人不占关系号（不存在「李白↔李白」），所以只有「李白↔某人」这一条关系有号。年份全部走「时间精度」出口，约数、区间、仅年号与待考四档不伪装成确切年份；点位需精度与坐标双双放行才落图。</text>
+				<view class="rf-btns">
+					<view class="rf-btn" @click="openPerson(rel.friendKey)">
+						<text class="rf-btn-text">看{{ rel.zh }}的人物档案</text>
+					</view>
+					<view class="rf-btn rf-btn-ghost" @click="goBack">
+						<text class="rf-btn-text">返回</text>
+					</view>
+				</view>
+			</view>
+
+			<view class="rel-empty" v-if="!rel">
+				<text class="rel-empty-text">未找到该人物的关系档案</text>
+				<view class="rf-btn" @click="goBack">
+					<text class="rf-btn-text">返回朋友圈</text>
+				</view>
+			</view>
+		</scroll-view>
+
+		<!-- 诗不在本页弹层读：阶段 1.5 起统一进 /friends/pages/poem，
+		     全文/摘句/存目与逐句阅读都在那一页，本页只负责把诗挑出来 -->
+	</view>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, nextTick } from 'vue'
+import {
+	buildRelationPage, relationAvatarUrl, resolvePersonKey, networkEdgeTable,
+	RelationPage, RelationTimelineItem, RelationRef, RelationPlaceRef, RelationPoemRef, RelationSourceRef, RelationRow
+} from '../../common/libai_relations'
+import { FRIEND_CENTER_AVATAR, friendSceneId } from '../../common/libai_friends_data'
+import { PORTRAIT_NOTE_SHORT } from '../../common/libai_schema'
+import { poemByTitle, tierLabel, TIER_EXCERPT } from '../../common/libai_poems'
+import { SAVED_KIND_POEM, readSaved, savedEntryState, toggleSaved, SavedItem } from '../../common/libai_saved'
+import { requestAtlasSceneFocus, requestAtlasPlaceFocus } from '../../common/libai_nav_target'
+
+const personKey = ref('')
+// 关系网连线带进来的定位参数：focus = entityId（interaction:<原下标>），via = 连线另一端
+const focusId = ref('')
+const viaKey = ref('')
+const scrollTarget = ref('')
+
+const RELATION_COLORS: Record<string, string> = {
+	'知己': '#8c3224',
+	'诗友': '#3f6b4a',
+	'师长': '#8a6d1f',
+	'伯乐': '#a35a1c',
+	'同僚': '#33566f',
+	'道友': '#2c6b63',
+	'亲属': '#8a4a72',
+	'地方友': '#3f6b7a',
+	'仰慕者': '#a33a3a',
+	'帝王': '#7a5a12',
+	'精神偶像': '#6a4a86',
+	'泛交': '#6b6560'
+}
+
+function relationColor(tag: string): string {
+	const c = RELATION_COLORS[tag]
+	return c ? c : '#6b6560'
+}
+
+onLoad((query: any) => {
+	const q = query ? query : {}
+	const k = q.key ? String(q.key) : ''
+	personKey.value = k
+	focusId.value = q.focus ? decodeURIComponent(String(q.focus)) : ''
+	viaKey.value = q.via ? String(q.via) : ''
+	scheduleFocusScroll(8)
+})
+
+/** 收藏状态每次现读不缓存：从诗词档案页取消完星回到本页，行里的星号不许还亮着 */
+const savedPoems = ref<SavedItem[]>(readSaved())
+
+onShow(() => {
+	savedPoems.value = readSaved()
+})
+
+// scroll-into-view 要等时间线渲染出来才滚得动，所以按 nextTick + 小延时重试；
+// 定位不到就停在顶部并说明原因，不做静默跳转。
+function scheduleFocusScroll(tries: number) {
+	if (focusId.value.length === 0) return
+	nextTick(() => {
+		setTimeout(() => {
+			const pg = rel.value
+			if (pg === null) {
+				if (tries > 0) scheduleFocusScroll(tries - 1)
+				return
+			}
+			let at = -1
+			for (let i = 0; i < pg.timeline.length; i++) if (pg.timeline[i].entityId === focusId.value) at = i
+			if (at >= 0) {
+				scrollTarget.value = 'tl-' + at
+			} else if (tries > 0) {
+				scheduleFocusScroll(tries - 1)
+			}
+		}, 120)
+	})
+}
+
+const rel = computed<RelationPage | null>(() => {
+	const k = personKey.value
+	if (k.length === 0) return null
+	return buildRelationPage(k)
+})
+
+const libaiAvatar = FRIEND_CENTER_AVATAR
+
+const friendAvatar = computed(() => {
+	const pg = rel.value
+	if (!pg) return ''
+	return relationAvatarUrl(pg.friendKey)
+})
+
+const timeline = computed<RelationTimelineItem[]>(() => {
+	const out: RelationTimelineItem[] = []
+	const pg = rel.value
+	if (!pg) return out
+	for (let i = 0; i < pg.timeline.length; i++) out.push(pg.timeline[i])
+	return out
+})
+
+// 从关系网连线进来时，页面上要说清「为什么是这一条、为什么是这一侧」，
+// 定位不到就明说，不假装成功。
+const focusHintText = computed<string>(() => {
+	const pg = rel.value
+	if (pg === null) return ''
+	if (focusId.value.length === 0) return ''
+	let title = ''
+	for (let i = 0; i < pg.timeline.length; i++) {
+		if (pg.timeline[i].entityId !== focusId.value) continue
+		title = pg.timeline[i].titleZh
+	}
+	if (title.length === 0) {
+		return '关系网连线要定位的记录 ' + focusId.value + ' 不在本页时间线里（数据可能已更新）——本页仍按原序显示，不假装定位成功。'
+	}
+	if (viaKey.value.length > 0) {
+		const et = networkEdgeTable()
+		for (let i = 0; i < et.peerLinks.length; i++) {
+			const pl = et.peerLinks[i]
+			const match = (pl.a === pg.friendKey && pl.b === viaKey.value) || (pl.b === pg.friendKey && pl.a === viaKey.value)
+			if (!match) continue
+			return '同场连线：' + pl.aZh + ' ↔ ' + pl.bZh + ' 在「' + title + '」里与李白同场，共 ' + pl.count + ' 次。连线只能打开「李白↔某人」，本页按' + pl.pickReason + '停在李白↔' + pl.preferredZh + '这一侧。'
+		}
+	}
+	return '从关系网放射线进来：已定位到李白↔' + pg.zh + '最早的同场记录「' + title + '」。'
+})
+
+const peers = computed<RelationRef[]>(() => {
+	const out: RelationRef[] = []
+	const pg = rel.value
+	if (!pg) return out
+	for (let i = 0; i < pg.peers.length; i++) out.push(pg.peers[i])
+	return out
+})
+
+const places = computed<RelationPlaceRef[]>(() => {
+	const out: RelationPlaceRef[] = []
+	const pg = rel.value
+	if (!pg) return out
+	for (let i = 0; i < pg.places.length; i++) out.push(pg.places[i])
+	return out
+})
+
+const poems = computed<RelationPoemRef[]>(() => {
+	const out: RelationPoemRef[] = []
+	const pg = rel.value
+	if (!pg) return out
+	for (let i = 0; i < pg.poems.length; i++) out.push(pg.poems[i])
+	return out
+})
+
+const sources = computed<RelationSourceRef[]>(() => {
+	const out: RelationSourceRef[] = []
+	const pg = rel.value
+	if (!pg) return out
+	for (let i = 0; i < pg.sources.length; i++) out.push(pg.sources[i])
+	return out
+})
+
+// 四行是固定顺序（相关人物 / 共同活动地点 / 交游相关诗作 / 史料来源），
+// 模板里直接按行号取，避免 v-for 套四种不同结构
+const rows = computed<RelationRow[]>(() => {
+	const out: RelationRow[] = []
+	const pg = rel.value
+	if (!pg) return out
+	for (let i = 0; i < pg.rows.length; i++) out.push(pg.rows[i])
+	return out
+})
+
+// 头像旁的形象短标：源数据没有「传世画像」这一分类，本项目所有头像都是现代拟像
+const portraitTag = computed(() => PORTRAIT_NOTE_SHORT)
+
+/**
+ * 编号 / 作者 / 年代自阶段 1.5 起以诗目总表为准：RelationPoemRef 只查 FRIEND_POEMS，
+ * 结果《春望》这种事件里署了杜甫的名、总表认得出的诗，在这页会写成「作者待核」。
+ * 总表查不到才退回本页字段，那种行确实是任何一份表都没登记过。
+ */
+function poemMetaShown(pm: RelationPoemRef): string {
+	const row = poemByTitle(pm.title)
+	if (row == null) {
+		return (pm.no.length > 0 ? pm.no : '编号待补') + ' · ' + pm.authorName + ' · ' + pm.yearShown + ' · ' + pm.levelLabel
+	}
+	return (row.no.length > 0 ? row.no : '编号待补') + ' · ' + row.authorShown + ' · ' + row.yearShown + ' · ' + pm.levelLabel
+}
+
+function poemTierNote(title: string): string {
+	const row = poemByTitle(title)
+	if (row == null) return '诗目总表里没有这一条 · 进档案页只出空态'
+	if (row.tier === TIER_EXCERPT) return tierLabel(row.tier) + ' · 全篇待补，进档案页先读摘的那一句'
+	return tierLabel(row.tier) + ' · 本文待补，进档案页看出处与关联'
+}
+
+function poemSaved(title: string): boolean {
+	return savedEntryState(SAVED_KIND_POEM, title, savedPoems.value).saved
+}
+
+/** 收藏走的是诗题，本页与档案页存的是同一条引用，两边点星互相看得见 */
+function askPoemSave(title: string) {
+	const wasSaved = poemSaved(title)
+	if (wasSaved) {
+		uni.showModal({
+			title: '取消收藏',
+			content: '不再收藏「' + title + '」？',
+			confirmText: '取消收藏',
+			cancelText: '留着',
+			success: (res: UniShowModalResult) => {
+				if (!res.confirm) return
+				const r = toggleSaved(SAVED_KIND_POEM, title)
+				savedPoems.value = readSaved()
+				uni.showToast({ title: r.ok ? (r.nowSaved ? '已收藏' : '已取消收藏') : r.reason, icon: 'none' })
+			}
+		})
+		return
+	}
+	const r = toggleSaved(SAVED_KIND_POEM, title)
+	savedPoems.value = readSaved()
+	uni.showToast({ title: r.ok ? (r.nowSaved ? '已收藏' : '已取消收藏') : r.reason, icon: 'none' })
+}
+
+function openPoem(title: string) {
+	uni.navigateTo({ url: '/friends/pages/poem?title=' + encodeURIComponent(title) })
+}
+
+function focusScene(it: RelationTimelineItem) {
+	if (it.sceneId.length === 0) return
+	requestAtlasSceneFocus(friendSceneId(it.sceneId), it.titleZh)
+	goAtlas()
+}
+
+function focusPlace(it: RelationTimelineItem) {
+	if (!it.placePlottable || it.x === 0) return
+	requestAtlasPlaceFocus(it.x, it.y, it.placeShown)
+	goAtlas()
+}
+
+function focusRelationPlace(pl: RelationPlaceRef) {
+	if (!pl.plottable || pl.x === 0) {
+		uni.showToast({ title: pl.note.length > 0 ? pl.note : '暂无可定位坐标', icon: 'none' })
+		return
+	}
+	requestAtlasPlaceFocus(pl.x, pl.y, pl.name)
+	goAtlas()
+}
+
+function openPerson(key: string) {
+	if (key.length === 0) return
+	uni.navigateTo({ url: '/friends/pages/person?key=' + resolvePersonKey(key) })
+}
+
+function openSelf(key: string) {
+	openPerson(key)
+}
+
+// 关系页之间互跳走 redirectTo：李白↔A↔B 这样连跳会很快堆满页面栈
+function openRelation(pr: RelationRef) {
+	if (!pr.linkable) {
+		uni.showToast({ title: '此人暂无档案，只显示姓名', icon: 'none' })
+		return
+	}
+	uni.redirectTo({ url: '/friends/pages/relation?key=' + pr.key })
+}
+
+function goAtlas() {
+	const depth = getCurrentPages().length
+	uni.navigateBack({
+		delta: depth >= 3 ? 2 : 1,
+		fail: () => {
+			uni.redirectTo({ url: '/pages/index/index' })
+		}
+	})
+}
+
+function goToAtlas() {
+	goAtlas()
+}
+
+function goBack() {
+	uni.navigateBack({
+		fail: () => {
+			uni.redirectTo({ url: '/friends/pages/friends' })
+		}
+	})
+}
+</script>
+
+<style>
+.rel-page {
+	width: 100%;
+	height: 100%;
+	display: flex;
+	flex-direction: column;
+	background-color: #f2eadb;
+	overflow: hidden;
+}
+
+.nav-bar {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+	padding: 12px 14px 8px 14px;
+	flex-shrink: 0;
+}
+
+.nav-btn-box {
+	width: 40px;
+	height: 40px;
+	background-color: rgba(255, 255, 255, 0.85);
+	border: 1px solid #d4c4a8;
+	border-radius: 10px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.nav-back-icon {
+	font-size: 19px;
+	color: #2b2622;
+	font-weight: bold;
+}
+
+.nav-map-icon {
+	font-size: 17px;
+	color: #8c3224;
+}
+
+.nav-title {
+	font-size: 18px;
+	font-weight: bold;
+	font-family: serif;
+	color: #2b2622;
+	letter-spacing: 2px;
+}
+
+.rel-scroll {
+	flex: 1;
+	min-height: 0;
+}
+
+/* ── 关系头 ─────────────────────────────────────────── */
+.pair-head {
+	display: flex;
+	flex-direction: column;
+	margin: 4px 14px 0 14px;
+	background-color: #ffffff;
+	border: 1px solid #d4c4a8;
+	border-radius: 14px;
+	padding: 14px 13px 12px 13px;
+}
+
+.pair-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: center;
+}
+
+.pair-person {
+	width: 104px;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+}
+
+.pair-avatar {
+	width: 62px;
+	height: 62px;
+	border-radius: 31px;
+	border: 2px solid #c9b28a;
+	background-color: #efe6d4;
+}
+
+/* 形象短标：文字节点，不靠 CSS content */
+.pair-ptag {
+	margin-top: 3px;
+	font-size: 10px;
+	color: #8b7355;
+	letter-spacing: 0.5px;
+}
+
+.rc-peer-tag {
+	margin-top: 2px;
+	font-size: 10px;
+	color: #8b7355;
+}
+
+.pair-name {
+	font-size: 16px;
+	font-weight: bold;
+	font-family: serif;
+	color: #2b2622;
+	margin-top: 7px;
+}
+
+.pair-role {
+	font-size: 11px;
+	color: #6b6560;
+	margin-top: 2px;
+}
+
+.pair-link {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	flex: 1;
+}
+
+.pair-line {
+	width: 100%;
+	height: 2px;
+	background-color: #c9b28a;
+}
+
+.pair-link-text {
+	font-size: 15px;
+	color: #8c3224;
+	margin-top: 3px;
+}
+
+.pair-no {
+	display: flex;
+	flex-direction: row;
+	justify-content: center;
+	margin-top: 10px;
+	padding-top: 9px;
+	border-top: 1px dashed #ddd0b4;
+}
+
+.pair-no-text {
+	font-size: 11px;
+	color: #6b6560;
+	letter-spacing: 1px;
+}
+
+.pair-meta {
+	display: flex;
+	flex-direction: row;
+	margin-top: 10px;
+}
+
+.pm-cell {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	background-color: #faf6ec;
+	border: 1px solid #e6dcc4;
+	border-radius: 9px;
+	padding: 7px 8px;
+}
+
+.pm-gap {
+	margin-left: 8px;
+}
+
+.pm-k {
+	font-size: 10px;
+	color: #8a8178;
+}
+
+.pm-v {
+	font-size: 13px;
+	font-weight: bold;
+	color: #2b2622;
+	margin-top: 3px;
+}
+
+.pm-v-dim {
+	color: #8a8178;
+	font-weight: normal;
+}
+
+.pm-bar-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	margin-top: 11px;
+}
+
+.pm-bar-k {
+	font-size: 11px;
+	color: #6b6560;
+	width: 52px;
+	flex-shrink: 0;
+}
+
+.pm-bar-track {
+	flex: 1;
+	height: 7px;
+	background-color: #ece2cd;
+	border-radius: 4px;
+	overflow: hidden;
+}
+
+.pm-bar-fill {
+	height: 7px;
+	border-radius: 4px;
+}
+
+.pm-bar-num {
+	font-size: 12px;
+	font-weight: bold;
+	color: #2b2622;
+	width: 30px;
+	text-align: right;
+}
+
+.pair-status {
+	display: flex;
+	flex-direction: row;
+	justify-content: center;
+	margin-top: 10px;
+}
+
+.pair-status-text {
+	font-size: 10px;
+	color: #8c3224;
+	background-color: #f6ecea;
+	border: 1px solid #e2c4bd;
+	border-radius: 9px;
+	padding: 3px 9px;
+}
+
+/* ── 通用 section ───────────────────────────────────── */
+.rel-section {
+	display: flex;
+	flex-direction: column;
+	margin: 16px 14px 0 14px;
+}
+
+.rs-head-row {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+}
+
+.rs-title {
+	font-size: 14px;
+	font-weight: bold;
+	font-family: serif;
+	color: #8c3224;
+	letter-spacing: 1px;
+	margin-bottom: 8px;
+}
+
+.rs-count {
+	font-size: 11px;
+	color: #6b6560;
+	margin-bottom: 8px;
+}
+
+.rs-box {
+	display: flex;
+	flex-direction: column;
+	background-color: #ffffff;
+	border: 1px solid #d4c4a8;
+	border-radius: 12px;
+	padding: 12px 13px;
+}
+
+.rs-text {
+	font-size: 13px;
+	color: #3a322a;
+	line-height: 22px;
+}
+
+.rs-sub {
+	font-size: 11px;
+	color: #6b6560;
+	line-height: 18px;
+	margin-top: 7px;
+}
+
+.rs-note {
+	font-size: 10px;
+	color: #8a8178;
+	line-height: 17px;
+	margin-top: 8px;
+	padding-top: 8px;
+	border-top: 1px dashed #e6dcc4;
+}
+
+/* ── 时间线 ─────────────────────────────────────────── */
+.tl-empty {
+	background-color: #ffffff;
+	border: 1px dashed #d4c4a8;
+	border-radius: 12px;
+	padding: 12px 13px;
+}
+
+.tl-empty-text {
+	font-size: 12px;
+	color: #6b6560;
+	line-height: 20px;
+}
+
+.tl-item {
+	display: flex;
+	flex-direction: row;
+	align-items: flex-start;
+	background-color: #ffffff;
+	border: 1px solid #d4c4a8;
+	border-radius: 12px;
+	padding: 11px 12px 11px 8px;
+	margin-bottom: 9px;
+}
+
+/* 关系网连线带到的那一条：朱砂描边，滚过去后仍能看出是哪条 */
+.tl-item-focus {
+	border: 2px solid #8c3224;
+	background-color: #faf3f0;
+}
+
+.tl-focus-hint {
+	background-color: #f6ecea;
+	border: 1px solid #d9b3a8;
+	border-radius: 10px;
+	padding: 8px 10px;
+	margin-bottom: 10px;
+}
+
+.tl-focus-hint-text {
+	font-size: 11px;
+	color: #7a2f22;
+	line-height: 1.6;
+}
+
+.tl-rail {
+	width: 18px;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	padding-top: 4px;
+	flex-shrink: 0;
+}
+
+.tl-dot {
+	width: 9px;
+	height: 9px;
+	border-radius: 5px;
+}
+
+.tl-stem {
+	width: 2px;
+	flex: 1;
+	min-height: 40px;
+	background-color: #e2d6bc;
+	margin-top: 3px;
+}
+
+.tl-body {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	margin-left: 6px;
+}
+
+.tl-top {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+}
+
+.tl-year {
+	font-size: 13px;
+	font-weight: bold;
+	color: #8c3224;
+}
+
+.tl-badge {
+	border: 1px solid;
+	border-radius: 8px;
+	padding: 1px 7px;
+}
+
+.tl-badge-text {
+	font-size: 10px;
+}
+
+.tl-era {
+	font-size: 10px;
+	color: #8a8178;
+	margin-top: 3px;
+}
+
+.tl-name {
+	font-size: 14px;
+	font-weight: bold;
+	font-family: serif;
+	color: #2b2622;
+	margin-top: 6px;
+}
+
+.tl-desc {
+	font-size: 12px;
+	color: #4a4238;
+	line-height: 20px;
+	margin-top: 4px;
+}
+
+.tl-line {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	margin-top: 7px;
+}
+
+.tl-line-k {
+	font-size: 10px;
+	color: #8a8178;
+	width: 46px;
+	flex-shrink: 0;
+}
+
+.tl-line-v {
+	font-size: 11px;
+	color: #3a322a;
+	flex: 1;
+}
+
+.tl-v-dim {
+	color: #8a8178;
+}
+
+.tl-v-pending {
+	color: #a35a1c;
+}
+
+.tl-act {
+	background-color: #f6ecea;
+	border: 1px solid #e2c4bd;
+	border-radius: 8px;
+	padding: 3px 8px;
+}
+
+.tl-act-text {
+	font-size: 10px;
+	color: #8c3224;
+}
+
+.tl-act-off {
+	font-size: 10px;
+	color: #8a8178;
+}
+
+.tl-act-wide {
+	align-self: flex-start;
+	margin-top: 8px;
+}
+
+.tl-chips {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	margin-top: 7px;
+}
+
+.tl-chip {
+	background-color: #f4eee1;
+	border: 1px solid #ddceb0;
+	border-radius: 8px;
+	padding: 4px 8px;
+	margin-right: 6px;
+	margin-bottom: 5px;
+}
+
+.tl-chip-peer {
+	background-color: #eef1ee;
+	border-color: #cdd8cd;
+}
+
+.tl-chip-text {
+	font-size: 11px;
+	color: #3a322a;
+}
+
+.tl-note {
+	font-size: 10px;
+	color: #6b6560;
+	line-height: 17px;
+	margin-top: 7px;
+	padding-top: 7px;
+	border-top: 1px dashed #e6dcc4;
+}
+
+.tl-src {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	margin-top: 7px;
+}
+
+/* ── 关联内容四行 ───────────────────────────────────── */
+.rc-block {
+	display: flex;
+	flex-direction: column;
+	background-color: #ffffff;
+	border: 1px solid #d4c4a8;
+	border-radius: 12px;
+	padding: 11px 12px;
+	margin-bottom: 10px;
+}
+
+.rc-head {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+}
+
+.rc-label {
+	font-size: 13px;
+	font-weight: bold;
+	font-family: serif;
+	color: #2b2622;
+}
+
+.rc-num {
+	font-size: 11px;
+	color: #8c3224;
+	background-color: #f6ecea;
+	border-radius: 8px;
+	padding: 2px 7px;
+}
+
+.rc-caption {
+	font-size: 11px;
+	color: #6b6560;
+	line-height: 18px;
+	margin-top: 4px;
+}
+
+.rc-chips {
+	display: flex;
+	flex-direction: column;
+	margin-top: 8px;
+}
+
+.rc-peer {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	background-color: #faf6ec;
+	border: 1px solid #e6dcc4;
+	border-radius: 10px;
+	padding: 8px 10px;
+	margin-bottom: 6px;
+}
+
+.rc-peer-avatar {
+	width: 30px;
+	height: 30px;
+	border-radius: 15px;
+	background-color: #efe6d4;
+	flex-shrink: 0;
+}
+
+.rc-peer-body {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	margin-left: 9px;
+}
+
+.rc-peer-name {
+	font-size: 13px;
+	font-weight: bold;
+	color: #2b2622;
+}
+
+.rc-peer-meta {
+	font-size: 10px;
+	color: #6b6560;
+	margin-top: 2px;
+}
+
+.rc-arrow {
+	font-size: 13px;
+	color: #8c3224;
+}
+
+.rc-place {
+	display: flex;
+	flex-direction: column;
+	background-color: #faf6ec;
+	border: 1px solid #e6dcc4;
+	border-radius: 10px;
+	padding: 8px 10px;
+	margin-bottom: 6px;
+}
+
+.rc-place-name {
+	font-size: 13px;
+	font-weight: bold;
+	color: #2b2622;
+}
+
+.rc-place-dim {
+	color: #8a8178;
+	font-weight: normal;
+}
+
+.rc-place-meta {
+	font-size: 10px;
+	color: #6b6560;
+	margin-top: 2px;
+}
+
+.rc-place-note {
+	font-size: 10px;
+	color: #8a8178;
+	line-height: 16px;
+	margin-top: 3px;
+}
+
+.rc-poem {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	border-top: 1px dashed #e6dcc4;
+	padding: 8px 0;
+	margin-top: 4px;
+}
+
+.rc-poem-body {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+}
+
+.rc-poem-title {
+	font-size: 13px;
+	font-family: serif;
+	color: #2b2622;
+}
+
+.rc-poem-meta {
+	font-size: 10px;
+	color: #6b6560;
+	margin-top: 2px;
+}
+
+.rc-poem-sub {
+	font-size: 10px;
+	color: #3f6b4a;
+	margin-top: 2px;
+}
+
+.rc-poem-miss {
+	color: #a35a1c;
+}
+
+.rc-src {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	margin-top: 8px;
+	padding-top: 8px;
+	border-top: 1px dashed #e6dcc4;
+}
+
+.rc-src-k {
+	font-size: 10px;
+	color: #8a8178;
+	width: 46px;
+	flex-shrink: 0;
+}
+
+.rc-src-v {
+	font-size: 11px;
+	color: #3a322a;
+	flex: 1;
+	line-height: 18px;
+}
+
+.rc-src-item {
+	display: flex;
+	flex-direction: column;
+	border-top: 1px dashed #e6dcc4;
+	padding: 8px 0;
+}
+
+.rc-src-top {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+}
+
+.rc-src-id {
+	font-size: 10px;
+	color: #6b6560;
+	border: 1px solid #ddceb0;
+	border-radius: 6px;
+	padding: 1px 5px;
+	margin-right: 7px;
+}
+
+.rc-src-title {
+	font-size: 13px;
+	font-weight: bold;
+	font-family: serif;
+	color: #2b2622;
+}
+
+.rc-src-meta {
+	font-size: 10px;
+	color: #6b6560;
+	line-height: 17px;
+	margin-top: 3px;
+}
+
+.rc-src-bar {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	margin-top: 4px;
+}
+
+.rc-src-dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 4px;
+	margin-right: 6px;
+}
+
+.rc-src-lvl {
+	font-size: 10px;
+}
+
+.rc-empty {
+	font-size: 11px;
+	color: #6b6560;
+	line-height: 19px;
+	margin-top: 8px;
+}
+
+/* ── 底部说明 ───────────────────────────────────────── */
+.rel-foot {
+	display: flex;
+	flex-direction: column;
+	margin: 6px 14px 20px 14px;
+}
+
+.rf-text {
+	font-size: 10px;
+	color: #8a8178;
+	line-height: 17px;
+}
+
+.rf-btns {
+	display: flex;
+	flex-direction: row;
+	margin-top: 10px;
+}
+
+.rf-btn {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background-color: #8c3224;
+	border-radius: 10px;
+	padding: 10px 12px;
+}
+
+.rf-btn-ghost {
+	background-color: #ffffff;
+	border: 1px solid #d4c4a8;
+	margin-left: 9px;
+}
+
+.rf-btn-text {
+	font-size: 12px;
+	color: #ffffff;
+}
+
+.rel-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	margin: 40px 30px;
+}
+
+.rel-empty-text {
+	font-size: 13px;
+	color: #6b6560;
+	margin-bottom: 14px;
+}
+
+/* ── 诗作行的收藏星（点了不跳页，所以 @click.stop） ─────── */
+.rc-star {
+	width: 34px;
+	height: 34px;
+	line-height: 34px;
+	font-size: 18px;
+	text-align: center;
+	color: #a89684;
+}
+
+.rc-star-on {
+	color: #8c3224;
+}
+</style>

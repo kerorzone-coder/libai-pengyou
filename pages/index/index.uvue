@@ -1,0 +1,3590 @@
+<template>
+	<view class="page-root" :style="{ width: windowWidth + 'px', height: windowHeight + 'px' }">
+		<!-- 1. 顶部控制栏 (克隆网页 nav-bar + 检索 + 图层 + 图例) -->
+		<view class="top-header-area" v-if="!mapActive" @touchmove.stop>
+			<!-- 品牌条与快捷操作 -->
+			<view class="brand-bar">
+				<text class="brand-title">江山时序</text>
+				<scroll-view class="brand-tools-scroll" scroll-x="true" enable-flex="true">
+					<view class="brand-tools">
+						<view class="tool-pill" @click="toggleLayersPanel">
+							<text class="tool-text">≡ 图层</text>
+						</view>
+						<view class="tool-pill" @click="goToFriends">
+							<text class="tool-text">👥 朋友圈</text>
+						</view>
+						<!-- 诗词馆是分包里的独立页，首页必须有一枚自己的入口：
+						     原来只能「朋友圈 → 分包二级导航 → 诗词馆」三跳才够到，
+						     而顶栏这条本来就是 scroll-x，加一枚不会被切掉。 -->
+						<view class="tool-pill" @click="goToPoems">
+							<text class="tool-text">📜 诗词馆 {{ poemTotal }} 首</text>
+						</view>
+						<!-- 图层面板要往下翻才看得到「友人行迹」，顶栏单独给一个开关 -->
+						<view class="tool-pill" :class="{ 'tool-pill-active': showFriendJourneys }" @click="toggleFriendJourneys">
+							<text class="tool-text">◎ 行迹 {{ showFriendJourneys ? '开' : '关' }}</text>
+						</view>
+						<view class="tool-pill" @click="resetOverview">
+							<text class="tool-text">⟲ 复位视图</text>
+						</view>
+						<view class="tool-pill" :class="{ 'tool-pill-active': isPlaying }" @click="togglePlay">
+							<text class="tool-text">{{ isPlaying ? '⏸ 暂停' : '▶ 巡礼' }}</text>
+						</view>
+						<view class="tool-pill tool-pill-enter" @click="toggleMapActive">
+							<text class="tool-text">⤢ 进入地图</text>
+						</view>
+					</view>
+				</scroll-view>
+			</view>
+
+			<!-- 图层开关面板（克隆 #layers-popover）-->
+			<view class="pop-mask" v-if="showLayers" @click="closeLayersPanel"></view>
+			<view class="layers-pop" v-if="showLayers">
+				<view class="layers-head">
+					<text class="layers-head-text">图层开关</text>
+					<view class="layers-close" @click="closeLayersPanel">
+						<text class="layers-close-text">✕ 收起</text>
+					</view>
+				</view>
+				<scroll-view class="layers-scroll" scroll-y="true">
+				<view class="layers-item" @click="toggleLayer('labels')">
+					<text class="layers-item-text">地名标注</text>
+					<text class="layers-switch" :class="{ 'layers-on': layerOn.labels }">{{ layerOn.labels ? '开' : '关' }}</text>
+				</view>
+				<view class="layers-item" @click="toggleLayer('rivers')">
+					<text class="layers-item-text">山川水系</text>
+					<text class="layers-switch" :class="{ 'layers-on': layerOn.rivers }">{{ layerOn.rivers ? '开' : '关' }}</text>
+				</view>
+				<view class="layers-item" @click="toggleLayer('regions')">
+					<text class="layers-item-text">政区边界</text>
+					<text class="layers-switch" :class="{ 'layers-on': layerOn.regions }">{{ layerOn.regions ? '开' : '关' }}</text>
+				</view>
+				<view class="layers-item" @click="toggleLayer('daoNames')">
+					<text class="layers-item-text">十道注记</text>
+					<text class="layers-switch" :class="{ 'layers-on': layerOn.daoNames }">{{ layerOn.daoNames ? '开' : '关' }}</text>
+				</view>
+				<view class="layers-item" @click="toggleLayer('polity')">
+					<text class="layers-item-text">周边政权</text>
+					<text class="layers-switch" :class="{ 'layers-on': layerOn.polity }">{{ layerOn.polity ? '开' : '关' }}</text>
+				</view>
+				<view class="layers-item" @click="toggleLayer('pref')">
+					<text class="layers-item-text">城邑注记</text>
+					<text class="layers-switch" :class="{ 'layers-on': layerOn.pref }">{{ layerOn.pref ? '开' : '关' }}</text>
+				</view>
+				<view class="layers-item" @click="toggleLayer('legacyStops')">
+					<text class="layers-item-text">旧十二站</text>
+					<text class="layers-switch" :class="{ 'layers-on': showLegacyStops }">{{ showLegacyStops ? '开' : '关' }}</text>
+				</view>
+				<view class="layers-item" @click="toggleLayer('friendJourneys')">
+					<text class="layers-item-text">友人行迹</text>
+					<text class="layers-switch" :class="{ 'layers-on': showFriendJourneys }">{{ showFriendJourneys ? '开' : '关' }}</text>
+				</view>
+				</scroll-view>
+			</view>
+
+			<!-- 图例与阶段信息（克隆 #map-key + #canvas-br-dock 比例尺） -->
+			<view class="key-bar">
+				<view class="key-badge">
+					<text class="key-badge-text">{{ '唐 · ' + stageInfoText }}</text>
+				</view>
+				<view class="key-scale">
+					<view class="scale-ruler"></view>
+					<text class="scale-label">{{ scaleLabel }}</text>
+				</view>
+			</view>
+
+			<!-- 人生轨迹五阶段控制栏 -->
+			<view class="route-panel">
+				<view class="route-stops-row">
+					<scroll-view class="stops-scroll" scroll-x="true" scroll-with-animation="true">
+						<view class="trajectory-bar-inner">
+							<view class="traj-ctrl-btn" @click="togglePlay">
+								<text class="traj-ctrl-icon">{{ isPlaying ? '⏸' : '▶' }}</text>
+							</view>
+							<view class="traj-ctrl-btn" @click="stepScene(-1)">
+								<text class="traj-ctrl-icon">‹</text>
+							</view>
+							<view
+								v-for="(stage, sidx) in trajectoryStages"
+								:key="stage.id"
+								class="traj-btn"
+								:class="{ 'traj-btn-active': selectedStageIndex === sidx }"
+								:style="selectedStageIndex === sidx ? 'background:' + stage.color + ';color:#fff;' : 'border-color:' + stage.color + ';'"
+								@click="selectStage(sidx)"
+							>
+								<text class="traj-btn-text">{{ stage.name }}</text>
+							</view>
+							<view class="traj-ctrl-btn" @click="stepScene(1)">
+								<text class="traj-ctrl-icon">›</text>
+							</view>
+						</view>
+					</scroll-view>
+				</view>
+				<view class="year-slider-row">
+					<text class="year-label">{{ sliderYear }}</text>
+					<slider class="year-slider" :value="sliderYear" :min="701" :max="762" :step="1" activeColor="#c9372c" backgroundColor="#d4c5a9" block-color="#8b4513" @change="onYearSliderChange" />
+				</view>
+			</view>
+		</view>
+
+		<!-- 2. 中间大唐宣纸古舆图专用区域 (严格限制在 header 与 card 之间，绝无法溢出覆盖) -->
+		<view class="map-viewport" :style="{ width: windowWidth + 'px', height: mapHeight + 'px' }">
+			<canvas
+				type="2d"
+				id="tangCanvas"
+				class="tang-canvas"
+				:style="{ width: windowWidth + 'px', height: mapHeight + 'px' }"
+				@touchstart="handleTouchStart"
+				@touchmove="handleTouchMove"
+				@touchend="handleTouchEnd"
+			></canvas>
+
+			<!-- 友人行迹图例条：网页版 #journey-card 的 5 条诗人轨迹，点一条只看一个人 -->
+			<view class="fj-strip" v-if="showFriendJourneys" :style="'right:' + (mapActive ? '106px' : '8px')">
+				<scroll-view class="fj-scroll" scroll-x="true" enable-flex="true">
+					<view class="fj-inner">
+						<view
+							class="fj-chip"
+							v-for="(j, ji) in friendJourneyList"
+							:key="j.key"
+							:class="{ 'fj-chip-active': activeJourneyKey === j.key }"
+							:style="activeJourneyKey === j.key ? 'background-color:' + j.color + ';border-color:' + j.color + ';' : 'border-color:' + j.color + ';'"
+							@click="selectJourney(j.key)"
+						>
+							<view class="fj-dot" :style="'background-color:' + (activeJourneyKey === j.key ? '#fffaf2' : j.color) + ';'"></view>
+							<text class="fj-chip-text" :class="{ 'fj-chip-text-active': activeJourneyKey === j.key }">{{ j.shortZh }}</text>
+						</view>
+						<view class="fj-chip fj-chip-off" v-if="selectedFriendStop" @click="openFriendPerson">
+							<text class="fj-chip-text">☞ {{ selectedFriendStop.poetZh }} · 人物卡</text>
+						</view>
+						<view class="fj-chip fj-chip-off" @click="toggleLayer('friendJourneys')">
+							<text class="fj-chip-text">✕ 收起行迹</text>
+						</view>
+					</view>
+				</scroll-view>
+			</view>
+
+			<!-- 全屏舆图浮动控制（克隆网页 .map-active 悬浮按钮） -->
+			<view class="fs-dock" v-if="mapActive">
+				<view class="fs-btn" @click="toggleMapActive">
+					<text class="fs-btn-text">✕ 退出地图</text>
+				</view>
+				<view class="fs-btn" @click="resetOverview">
+					<text class="fs-btn-text">⟲ 复位视图</text>
+				</view>
+				<view class="fs-btn" @click="showChronicle">
+					<text class="fs-btn-text">☰ 生平纪事</text>
+				</view>
+				<view class="fs-btn" :class="{ 'fs-btn-active': showFriendJourneys }" @click="toggleFriendJourneys">
+					<text class="fs-btn-text">◎ 行迹 {{ showFriendJourneys ? '开' : '关' }}</text>
+				</view>
+			</view>
+			<view class="fs-stagebar" v-if="mapActive">
+				<view class="traj-ctrl-btn" @click="togglePlay">
+					<text class="traj-ctrl-icon">{{ isPlaying ? '⏸' : '▶' }}</text>
+				</view>
+				<view class="traj-ctrl-btn" @click="stepScene(-1)">
+					<text class="traj-ctrl-icon">‹</text>
+				</view>
+				<text class="fs-stage-year">{{ departLabel }}</text>
+				<view class="traj-ctrl-btn" @click="stepScene(1)">
+					<text class="traj-ctrl-icon">›</text>
+				</view>
+			</view>
+		</view>
+
+		<!-- 3A. 底部纪事面板 · 点人溯事（克隆网页 #genealogy-card 人物生平纪事） -->
+		<view
+			class="bottom-card-area"
+			:style="{ height: cardHeight + 'px' }"
+			v-if="showBottomCard"
+		>
+			<view class="chronicle-card" v-if="cardMode === 'chronicle'">
+				<view class="gen-header">
+					<view class="gen-heading-group">
+						<text class="gen-tag">点人溯事 · 人物生平纪事</text>
+						<text class="gen-title">李白（701—762）</text>
+					</view>
+					<view class="gen-header-actions">
+						<view class="gen-icon-btn" @click="toggleCardHeight">
+							<text class="gen-icon-text">{{ cardHeightMode === 'tall' ? '⤡' : '⤢' }}</text>
+						</view>
+						<view class="gen-icon-btn" @click="closeCard">
+							<text class="gen-icon-text">✕</text>
+						</view>
+					</view>
+				</view>
+
+				<view class="gen-sub">
+					<text class="gen-sub-text">{{ '共 ' + chronicleRows.length + ' 处史事 · 历 1 朝' }}</text>
+					<view class="gen-pill" @click="resetOverview">
+						<text class="gen-pill-text">全图总览</text>
+					</view>
+				</view>
+
+				<view class="lore-banner">
+					<view class="lore-head">
+						<text class="lore-badge">人物小传</text>
+						<text class="lore-range">诗仙 · 字太白 · 青莲居士</text>
+					</view>
+					<text class="lore-desc">字号 / 检索词：太白 · 李太白 · 青莲居士 · 诗仙</text>
+				</view>
+
+				<scroll-view class="gen-scroll" scroll-y="true">
+					<view class="ev-list">
+						<view
+							v-for="(row, rIdx) in chronicleRows"
+							:key="row.id"
+							class="ev-row"
+							:class="{ 'ev-row-active': row.active }"
+							@click="selectSceneByIdx(rIdx)"
+						>
+							<view class="ev-era-col">
+								<view class="ev-idx-line">
+									<text class="cr-stop-num">{{ row.idx }}</text>
+									<text class="ev-year">{{ row.year }}</text>
+								</view>
+								<text class="ev-dyn">唐</text>
+							</view>
+							<view class="ev-val-col">
+								<view class="ev-site-line">
+									<text class="ev-site">{{ row.place }}</text>
+									<view class="ev-place-btn" @click.stop="openGenealogy(rIdx)">
+										<text class="ev-place-btn-text">沿革 ›</text>
+									</view>
+								</view>
+								<text class="ev-copy">{{ row.copy }}</text>
+								<text class="ev-quote" v-if="row.quote">{{ row.quote }}</text>
+							</view>
+						</view>
+					</view>
+				</scroll-view>
+
+				<view class="gen-foot">
+					<view class="foot-btn" @click="stepScene(-1)">
+						<text class="foot-btn-text">‹ 上一站</text>
+					</view>
+					<view class="foot-btn foot-next-btn" @click="startJourney">
+						<text class="foot-next-text">{{ departLabel }}</text>
+						<text class="foot-arrow">›</text>
+					</view>
+				</view>
+			</view>
+
+			<!-- 3B. 点地溯源 · 古今政区沿革（由「沿革 ›」进入） -->
+			<view class="genealogy-card" v-else>
+				<view class="card-bar">
+					<view class="gen-back" @click="showChronicle">
+						<text class="gen-back-text">‹ 返回生平纪事</text>
+					</view>
+					<text class="card-label">点地溯源 · 古今政区沿革</text>
+				<view class="card-controls">
+					<view class="ctrl-btn" v-if="currentScene" @click="selectedSceneId = ''">
+						<text class="ctrl-text">✕ 关闭</text>
+					</view>
+					<view class="ctrl-btn" @click="toggleCardHeight">
+						<text class="ctrl-text">{{ cardHeightMode === 'tall' ? '⤡ 紧凑' : '⤢ 展开' }}</text>
+					</view>
+				</view>
+			</view>
+
+				<!-- 人物小传 -->
+				<view class="person-header">
+					<view class="person-info">
+						<text class="person-title">诗仙</text>
+						<text class="person-dot">·</text>
+						<text class="person-desc">字太白</text>
+						<text class="person-dot">·</text>
+						<text class="person-desc">青莲居士</text>
+					</view>
+					<view class="depart-btn" @click="startJourney">
+						<text class="depart-text">出发</text>
+					</view>
+				</view>
+
+				<!-- 地名大标题 -->
+				<view class="place-main-title">
+					<text class="place-name-ancient">{{ activePlace.ancient }}</text>
+					<text class="place-dot" v-if="activePlace.province">·</text>
+					<text class="place-name-prov" v-if="activePlace.province">{{ activePlace.province }}</text>
+					<text class="place-dot">·</text>
+					<text class="place-name-modern">今 {{ activePlace.modern }}</text>
+				</view>
+
+				<!-- 坐标与史事纪要标签 -->
+				<view class="place-meta-row">
+					<text class="place-coords">{{ activePlace.coordStr }} · {{ activePlace.eraZh }}</text>
+					<view class="events-badge">
+						<text class="events-badge-text">史事纪要 · 诗作名篇</text>
+					</view>
+				</view>
+
+				<!-- 沿革朝代纵向时间轴列表 -->
+				<scroll-view class="dynasty-scroll" scroll-y="true">
+					<view class="dynasty-list">
+						<view
+							v-for="(dyn, dIdx) in activePlace.dynastyList"
+							:key="dIdx"
+							class="dynasty-card-item"
+							:class="{ 'item-current-tang': dyn.isCurrent }"
+						>
+							<!-- 左侧竖写朝代大字 -->
+							<view class="dyn-left-col">
+								<text class="dyn-title-vert">{{ dyn.dynasty }}</text>
+							</view>
+
+							<!-- 右侧政区与史事详情 -->
+							<view class="dyn-right-col">
+								<text class="dyn-region-title">{{ dyn.region }}</text>
+								<text class="dyn-summary">{{ dyn.summary }}</text>
+
+								<!-- 李白传世名作书法卷轴排版 -->
+								<view class="poem-scroll-card" v-if="dyn.isCurrent && activePlace.quoteZh">
+									<text class="poem-quote-mark">“</text>
+									<text class="poem-text">{{ activePlace.quoteZh }}</text>
+								</view>
+
+								<!-- 场景额外诗作（跳过第一首，已在上方主引用显示） -->
+								<template v-for="(poem, pIdx) in dyn.poems" :key="'p' + pIdx">
+									<view
+										class="poem-scroll-card"
+										v-if="pIdx > 0"
+									>
+										<text class="poem-quote-mark">《{{ poem.title }}》</text>
+										<text class="poem-text" v-if="poem.line">{{ poem.line }}</text>
+									</view>
+								</template>
+
+								<!-- 历史大事记 -->
+								<view class="event-item" v-for="(ev, eIdx) in dyn.events" :key="eIdx">
+									<text class="event-triangle">▸</text>
+									<text class="event-text">{{ ev }}</text>
+								</view>
+
+								<!-- 相关人物 -->
+								<view class="libai-desc-box" v-if="dyn.people && dyn.people.length > 0">
+									<text class="libai-desc-text">相关人物：{{ dyn.people.join('、') }}</text>
+								</view>
+
+								<!-- 李白此地生平概述 -->
+								<view class="libai-desc-box" v-if="dyn.isCurrent && activePlace.descZh">
+									<text class="libai-desc-text">{{ activePlace.descZh }}</text>
+								</view>
+							</view>
+						</view>
+					</view>
+				</scroll-view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import {
+	TANG_REGIONS,
+	TANG_RIVERS,
+	TANG_LAKES,
+	TANG_LIBAI_STOPS,
+	TANG_DAO_LABELS,
+	TANG_CITY_LABELS,
+	TANG_POLITY_LABELS,
+	TANG_RIVER_LABELS,
+	ATLAS_BOUNDS
+} from '../../common/tang_atlas_data'
+import {
+	LIBAI_TRAJECTORY,
+	LIBAI_LOCATIONS
+} from '../../common/libai_trajectory_data'
+import { FRIEND_JOURNEYS } from '../../common/libai_friends_journey'
+import { poemCatalog } from '../../common/libai_poems'
+import { takeAtlasFocus, requestFriendsPersonFocus } from '../../common/libai_nav_target'
+
+// 获取屏幕可见窗口物理尺寸（确保各区域相加等于窗口高度，杜绝滚动和图层穿透）
+const sysInfo = uni.getSystemInfoSync()
+const windowWidth = ref<number>(sysInfo.windowWidth || 375)
+const windowHeight = ref<number>(sysInfo.windowHeight || 667)
+
+// 顶部栏与底部卡片高度精确计算
+const cardHeightMode = ref<string>('normal')
+const cardMode = ref<string>('chronicle')
+const cardVisible = ref<boolean>(true)
+const mapActive = ref<boolean>(false)
+const showLayers = ref<boolean>(false)
+
+const layerOn = ref({
+	labels: true,
+	rivers: true,
+	regions: true,
+	daoNames: true,
+	polity: true,
+	pref: true
+})
+
+// 旧 12 站锚点层：网页版只有 29 个编号场景针，默认关闭以免与场景针重叠
+const showLegacyStops = ref<boolean>(false)
+
+// 友人行迹图层：网页版 #grp-journey 把 5 位诗人的行迹作为叠图（journey overlay）画在底图之上
+const showFriendJourneys = ref<boolean>(false)
+// 点中某位诗人的站点后，其余轨迹按网页版 is-other-era 的 0.32 透明度退到背景
+const activeJourneyKey = ref<string>('')
+const selectedFriendIdx = ref<number>(-1)
+
+interface FriendStopPoint {
+	journeyKey: string
+	journeyIdx: number
+	stopIdx: number
+	stepNum: number
+	poetZh: string
+	color: string
+	stop: any
+}
+
+// 网页版 js/friends_journey_data.js 导出的 5 条诗人轨迹，图层条直接读这份数据
+const friendJourneyList = computed<any[]>(() => FRIEND_JOURNEYS)
+
+const friendStops = computed<FriendStopPoint[]>(() => {
+	const out: FriendStopPoint[] = []
+	for (let ji = 0; ji < FRIEND_JOURNEYS.length; ji++) {
+		const j = FRIEND_JOURNEYS[ji]
+		if (!j || !j.stops) continue
+		for (let si = 0; si < j.stops.length; si++) {
+			out.push({
+				journeyKey: j.key,
+				journeyIdx: ji,
+				stopIdx: si,
+				stepNum: si + 1,
+				poetZh: j.shortZh,
+				color: j.color,
+				stop: j.stops[si]
+			})
+		}
+	}
+	return out
+})
+
+const selectedFriendStop = computed<FriendStopPoint | null>(() => {
+	if (selectedFriendIdx.value < 0) return null
+	return friendStops.value[selectedFriendIdx.value] || null
+})
+
+const showBottomCard = computed<boolean>(() => {
+	if (mapActive.value) return false
+	if (cardMode.value === 'genealogy') return activePlace.value != null
+	return cardVisible.value
+})
+
+const headerH = ref<number>(164)
+
+const headerHeight = computed<number>(() => {
+	if (mapActive.value) return 0
+	return headerH.value
+})
+
+function measureHeader() {
+	if (mapActive.value) return
+	const query = uni.createSelectorQuery()
+	query
+		.select('.top-header-area')
+		.boundingClientRect()
+		.exec((res: any) => {
+			if (res && res[0] && res[0].height > 0) {
+				headerH.value = Math.round(res[0].height as number)
+			}
+		})
+}
+
+const cardHeight = computed<number>(() => {
+	if (!showBottomCard.value) return 0
+	if (cardHeightMode.value === 'tall') {
+		return Math.round(windowHeight.value * 0.58)
+	}
+	return Math.round(windowHeight.value * 0.42)
+})
+
+const mapHeight = computed<number>(() => {
+	const h = windowHeight.value - headerHeight.value - cardHeight.value
+	return Math.max(160, h)
+})
+
+// 站点状态
+const stops = ref(TANG_LIBAI_STOPS || [])
+const currentIndex = ref<number>(6) // 默认居中长安
+const currentStop = computed(() => {
+	if (!stops.value || stops.value.length === 0) return null
+	const idx = Math.max(0, Math.min(stops.value.length - 1, currentIndex.value))
+	return stops.value[idx]
+})
+
+// 人生轨迹状态
+const trajectoryStages = ref(LIBAI_TRAJECTORY || [])
+const selectedStageIndex = ref<number>(-1) // -1 = 显示全部阶段
+const selectedSceneId = ref<string>('')
+const showTrajectory = ref<boolean>(true) // 是否显示人生轨迹层
+
+const currentScene = computed(() => {
+	if (!selectedSceneId.value) return null
+	for (const stage of trajectoryStages.value) {
+		for (const scene of stage.scenes) {
+			if (scene.id === selectedSceneId.value) return scene
+		}
+	}
+	return null
+})
+
+const activePlace = computed(() => {
+	if (currentScene.value) {
+		const sc = currentScene.value
+		const loc = LIBAI_LOCATIONS[sc.locationId]
+		const locationName = sc.locationName || ''
+		const slashIdx = locationName.indexOf('（今')
+		const ancientName = slashIdx > 0 ? locationName.substring(0, slashIdx) : locationName
+		const modernName = slashIdx > 0 ? locationName.substring(slashIdx + 3, locationName.length - 1) : ''
+
+		let quoteZh = ''
+		let descZh = sc.background || ''
+		for (const ep of sc.episodes) {
+			if (ep.poems && ep.poems.length > 0 && ep.poems[0].line) {
+				quoteZh = ep.poems[0].line
+				break
+			}
+		}
+
+		const dynastyItem: any = {
+			dynasty: '唐',
+			isCurrent: true,
+			region: sc.region || ancientName,
+			summary: sc.summary || '',
+			events: sc.sceneEvents || []
+		}
+
+		const allPoems: any[] = []
+		const allPeople: string[] = []
+		for (const ep of sc.episodes) {
+			if (ep.poems) {
+				for (const p of ep.poems) {
+					allPoems.push(p)
+				}
+			}
+			if (ep.people) {
+				for (const person of ep.people) {
+					allPeople.push(person)
+				}
+			}
+		}
+		if (allPoems.length > 0) dynastyItem.poems = allPoems
+		if (allPeople.length > 0) dynastyItem.people = allPeople
+
+		return {
+			ancient: ancientName,
+			modern: modernName,
+			province: sc.province || '',
+			coordStr: loc ? loc.lng.toFixed(2) + '°E, ' + loc.lat.toFixed(2) + '°N' : '',
+			eraZh: sc.eraZh || sc.year,
+			quoteZh: quoteZh,
+			descZh: descZh,
+			dynastyList: [dynastyItem]
+		}
+	}
+	if (currentStop.value) return currentStop.value
+	return null
+})
+
+function selectStage(idx: number) {
+	if (selectedStageIndex.value === idx) {
+		selectedStageIndex.value = -1
+		selectedSceneId.value = ''
+		currentSceneIdx.value = -1
+		resetOverview()
+	} else {
+		selectedStageIndex.value = idx
+		selectedSceneId.value = ''
+		currentSceneIdx.value = -1
+		focusOnStage(idx)
+	}
+}
+
+function selectScene(sceneId: string) {
+	selectedSceneId.value = sceneId
+	// 同时只显示一张浮窗：场景与友人行迹二选一
+	selectedFriendIdx.value = -1
+	cardMode.value = 'chronicle'
+	cardVisible.value = true
+	overviewMode.value = false
+	// 找到场景坐标并聚焦，同步更新场景索引
+	const scenes = filteredScenes.value
+	for (let i = 0; i < scenes.length; i++) {
+		if (scenes[i].id === sceneId) {
+			currentSceneIdx.value = i
+			camera.value.targetX = scenes[i].screenX
+			camera.value.targetY = scenes[i].screenY
+			camera.value.targetZoom = 2.2
+			return
+		}
+	}
+	// 如果不在过滤列表中，搜索全部场景
+	for (const stage of trajectoryStages.value) {
+		for (const scene of stage.scenes) {
+			if (scene.id === sceneId) {
+				camera.value.targetX = scene.screenX
+				camera.value.targetY = scene.screenY
+				camera.value.targetZoom = 2.2
+				return
+			}
+		}
+	}
+}
+
+// 选中友人行迹的一站：图层自动打开，镜头按网页版的方式跟过去，其余诗人退到背景
+function selectFriendStop(idx: number) {
+	const f = friendStops.value[idx]
+	if (!f) return
+	selectedFriendIdx.value = idx
+	activeJourneyKey.value = f.journeyKey
+	showFriendJourneys.value = true
+	selectedSceneId.value = ''
+	currentSceneIdx.value = -1
+	overviewMode.value = false
+	camera.value.targetX = f.stop.screenX
+	camera.value.targetY = f.stop.screenY
+	if (camera.value.zoom < 1.6) camera.value.targetZoom = 1.85
+	waveOffset = 0
+}
+
+function focusOnStage(stageIdx: number) {
+	const stage = trajectoryStages.value[stageIdx]
+	if (!stage || stage.scenes.length === 0) return
+	let minX = 999999, maxX = -999999, minY = 999999, maxY = -999999
+	for (const scene of stage.scenes) {
+		if (!scene) continue
+		if (scene.screenX < minX) minX = scene.screenX
+		if (scene.screenX > maxX) maxX = scene.screenX
+		if (scene.screenY < minY) minY = scene.screenY
+		if (scene.screenY > maxY) maxY = scene.screenY
+	}
+	focusBox(minX, maxX, minY, maxY)
+}
+
+// 按选中范围的地理跨度取景：挤在一处的自然放得大，横跨南北的仍回到小视野
+function focusBox(minX: number, maxX: number, minY: number, maxY: number) {
+	const pad = 45
+	const boxW = (maxX - minX) + pad * 2
+	const boxH = (maxY - minY) + pad * 2
+	const w = canvasWidth > 0 ? canvasWidth : windowWidth.value
+	const h = canvasHeight > 0 ? canvasHeight : (windowHeight.value - 220)
+	let z = Math.min(w / boxW, h / boxH)
+	if (!(z > 0) || !(z < 1000)) z = fitZoom()
+	const floor = fitZoom()
+	if (z < floor) z = floor
+	if (z > 2.6) z = 2.6
+	overviewMode.value = false
+	camera.value.targetX = (minX + maxX) / 2
+	camera.value.targetY = (minY + maxY) / 2
+	camera.value.targetZoom = z
+}
+
+// 图例条上点某位诗人：只把这条轨迹留在前景，其余退到背景；再点一次回到全图
+function selectJourney(key: string) {
+	if (activeJourneyKey.value === key) {
+		activeJourneyKey.value = ''
+		selectedFriendIdx.value = -1
+		applyFitOverview(false)
+		return
+	}
+	focusJourney(key)
+}
+
+function focusJourney(key: string) {
+	activeJourneyKey.value = key
+	selectedFriendIdx.value = -1
+	focusJourneysBox(key)
+}
+
+// key 传空串 = 框住 5 位诗人的全部站点
+function focusJourneysBox(key: string) {
+	let minX = 999999, maxX = -999999, minY = 999999, maxY = -999999
+	for (const j of FRIEND_JOURNEYS) {
+		if (key.length > 0 && j.key !== key) continue
+		if (!j.stops) continue
+		for (const st of j.stops) {
+			if (st.screenX < minX) minX = st.screenX
+			if (st.screenX > maxX) maxX = st.screenX
+			if (st.screenY < minY) minY = st.screenY
+			if (st.screenY > maxY) maxY = st.screenY
+		}
+	}
+	if (maxX >= minX && maxY >= minY) focusBox(minX, maxX, minY, maxY)
+}
+
+// 行迹针 → 朋友圈人物卡：诗人行迹的 key 与人物卡 key 同源，直接带过去
+function openFriendPerson() {
+	const f = selectedFriendStop.value
+	if (!f) return
+	requestFriendsPersonFocus(f.journeyKey)
+	uni.navigateTo({
+		url: '/friends/pages/friends'
+	})
+}
+
+function prevStage() {
+	if (selectedStageIndex.value > -1) {
+		selectStage(selectedStageIndex.value - 1)
+	} else {
+		selectStage(trajectoryStages.value.length - 1)
+	}
+}
+
+function nextStage() {
+	if (selectedStageIndex.value < trajectoryStages.value.length - 1) {
+		selectStage(selectedStageIndex.value + 1)
+	} else {
+		selectStage(-1)
+	}
+}
+
+function startJourney() {
+	currentSceneIdx.value = 0
+	selectSceneByIdx(0)
+	if (!isPlaying.value) {
+		togglePlay()
+	}
+}
+
+// 巡礼播放控制
+const isPlaying = ref<boolean>(false)
+let playTimer: any = null
+
+// Canvas 2D 状态
+let canvasNode: any = null
+let canvasContext: any = null
+let canvasWidth = windowWidth.value
+let canvasHeight = mapHeight.value
+let dpr = sysInfo.pixelRatio || 1
+let terrainImageObj: any = null
+let animFrameId: any = null
+let waveOffset = 0
+
+// 摄像机视口状态 (基准 1000 x 700 投影坐标系)
+const camera = ref({
+	x: 500,
+	y: 350,
+	zoom: 0.5,
+	targetX: 500,
+	targetY: 350,
+	targetZoom: 0.5
+})
+
+// 整幅 1000x700 舆图恰好铺满画布时的缩放比（与网页版默认全图视野一致）
+function fitZoom(): number {
+	const w = canvasWidth > 0 ? canvasWidth : windowWidth.value
+	const h = canvasHeight > 0 ? canvasHeight : (windowHeight.value - 220)
+	const z = Math.min(w / ATLAS_BOUNDS.width, h / ATLAS_BOUNDS.height)
+	return z > 0 ? z : 0.5
+}
+
+// 是否处于「整幅舆图」视野：画布高度变化时需重新适配
+const overviewMode = ref<boolean>(true)
+
+function applyFitOverview(instant: boolean) {
+	const z = fitZoom()
+	overviewMode.value = true
+	camera.value.targetX = ATLAS_BOUNDS.width / 2
+	camera.value.targetY = ATLAS_BOUNDS.height / 2
+	camera.value.targetZoom = z
+	if (instant) {
+		camera.value.x = camera.value.targetX
+		camera.value.y = camera.value.targetY
+		camera.value.zoom = z
+	}
+}
+
+// 舆图默认视野：窗口中心落在长阶级位，放大后碎叶不再出现在窗口内
+function focusChanganView(instant: boolean) {
+	const loc = LIBAI_LOCATIONS['changan']
+	const z = fitZoom() * 3
+	overviewMode.value = false
+	camera.value.targetX = loc.x
+	camera.value.targetY = loc.y
+	camera.value.targetZoom = z
+	if (instant) {
+		camera.value.x = loc.x
+		camera.value.y = loc.y
+		camera.value.zoom = z
+	}
+}
+
+// 手势交互
+let lastTouchDist = 0
+let lastTouchX = 0
+let lastTouchY = 0
+let touchStartTime = 0
+let touchStartX = 0
+let touchStartY = 0
+
+// 跨端安全帧调度
+function requestNextFrame(cb: () => void): any {
+	if (canvasNode && typeof canvasNode.requestAnimationFrame === 'function') {
+		return canvasNode.requestAnimationFrame(cb)
+	}
+	return setTimeout(cb, 16)
+}
+
+function cancelNextFrame(id: any) {
+	if (!id) return
+	if (canvasNode && typeof canvasNode.cancelAnimationFrame === 'function') {
+		canvasNode.cancelAnimationFrame(id)
+	} else {
+		clearTimeout(id)
+	}
+}
+
+// 监听卡片展开/收起导致的地图像素高度变化，自动适配 Canvas 物理尺寸
+watch(mapHeight, (newH) => {
+	if (canvasNode) {
+		canvasWidth = windowWidth.value
+		canvasHeight = newH
+		canvasNode.width = canvasWidth * dpr
+		canvasNode.height = canvasHeight * dpr
+		if (canvasContext) {
+			canvasContext.scale(dpr, dpr)
+		}
+		if (overviewMode.value) applyFitOverview(true)
+		drawTangMap()
+	}
+})
+
+// 初始化 Canvas
+function initCanvas() {
+	// #ifdef MP-WEIXIN
+	const query = uni.createSelectorQuery()
+	query
+		.select('#tangCanvas')
+		.fields({ node: true, size: true })
+		.exec((res: any) => {
+			if (!res || !res[0] || !res[0].node) return
+			const canvas = res[0].node
+			canvasNode = canvas
+			const ctx = canvas.getContext('2d')
+			canvasContext = ctx
+
+			dpr = uni.getSystemInfoSync().pixelRatio || 1
+			canvasWidth = windowWidth.value
+			canvasHeight = mapHeight.value
+
+			canvas.width = canvasWidth * dpr
+			canvas.height = canvasHeight * dpr
+			ctx.scale(dpr, dpr)
+
+			applyFitOverview(true)
+
+			if (!terrainImageObj) {
+				const img = canvas.createImage()
+				img.src = ATLAS_BOUNDS.terrainImage
+				img.onload = () => {
+					terrainImageObj = img
+					startRenderLoop()
+				}
+				img.onerror = () => {
+					startRenderLoop()
+				}
+			} else {
+				startRenderLoop()
+			}
+		})
+	// #endif
+
+	// #ifndef MP-WEIXIN
+	canvasWidth = windowWidth.value
+	canvasHeight = mapHeight.value
+	applyFitOverview(true)
+	// #endif
+}
+
+// 朋友圈页跳回来的落地目标：跨页用全局 ref 传递，本页没有 onShow 钩子，交由渲染循环每帧取走
+function applyPendingAtlasFocus() {
+	const t = takeAtlasFocus()
+	if (!t) return
+	if (t.sceneId.length > 0) {
+		selectScene(t.sceneId)
+		return
+	}
+	if (t.journeyKey.length > 0) {
+		// 朋友圈「他的行迹」跳回来：小地图里这条轨迹只有指甲大一团，先把全屏舆图打开
+		const needEnter = !mapActive.value
+		if (needEnter) toggleMapActive()
+		showFriendJourneys.value = true
+		if (t.stopIndex < 0) {
+			focusJourney(t.journeyKey)
+			// focusBox 按画布像素算缩放，等 watch(mapHeight) 把全屏尺寸落地后再框一次
+			if (needEnter) nextTick(() => focusJourneysBox(t.journeyKey))
+			return
+		}
+		for (let fi = 0; fi < friendStops.value.length; fi++) {
+			const f = friendStops.value[fi]
+			if (f.journeyKey === t.journeyKey && f.stopIdx === t.stopIndex) {
+				selectFriendStop(fi)
+				return
+			}
+		}
+		return
+	}
+	if (t.x > 0 && t.y > 0) {
+		overviewMode.value = false
+		camera.value.targetX = t.x
+		camera.value.targetY = t.y
+		if (camera.value.zoom < 1.6) camera.value.targetZoom = 1.85
+		waveOffset = 0
+	}
+}
+
+// 动画渲染主循环
+function startRenderLoop() {
+	if (animFrameId) return
+	function loop() {
+		applyPendingAtlasFocus()
+		camera.value.x += (camera.value.targetX - camera.value.x) * 0.12
+		camera.value.y += (camera.value.targetY - camera.value.y) * 0.12
+		camera.value.zoom += (camera.value.targetZoom - camera.value.zoom) * 0.12
+
+		waveOffset = (waveOffset + 0.35) % 18
+
+		drawTangMap()
+		animFrameId = requestNextFrame(loop)
+	}
+	animFrameId = requestNextFrame(loop)
+}
+
+// 标注避让：已绘制文字的屏幕像素包围盒 [left, top, width, height]
+let placedBoxes: number[][] = []
+
+// 通过避让检测、可以显示地名的场景编号
+let sceneLabelOk: Record<string, boolean> = {}
+
+// 场景针下要显示的地名（与 sceneLabelOk 同批写入）
+let scenePinText: Record<string, string> = {}
+
+// 与网页版 _rescaleActivePersonPins 同一机制：重叠针在屏幕空间按最小间距互相推开，与缩放无关
+let pinShift: Record<string, number[]> = {}
+
+function computePinShifts(zoom: number, visible: any[]) {
+	pinShift = {}
+	const items: any[] = []
+	for (let i = 0; i < visible.length; i++) {
+		const sc = visible[i]
+		items.push({
+			id: sc.id,
+			bx: (sc.screenX - camera.value.x) * zoom + canvasWidth / 2,
+			by: (sc.screenY - camera.value.y) * zoom + canvasHeight / 2,
+			ox: 0,
+			oy: 0
+		})
+	}
+	const minSep = 15.8
+	for (let iter = 0; iter < 12; iter++) {
+		let moved = false
+		for (let i = 0; i < items.length; i++) {
+			for (let j = i + 1; j < items.length; j++) {
+				const dx = (items[j].bx + items[j].ox) - (items[i].bx + items[i].ox)
+				const dy = (items[j].by + items[j].oy) - (items[i].by + items[i].oy)
+				const dist = Math.sqrt(dx * dx + dy * dy)
+				if (dist >= minSep) continue
+				const ux = dist < 0.05 ? 1 : dx / dist
+				const uy = dist < 0.05 ? 0 : dy / dist
+				const push = (minSep - dist) * 0.26
+				items[i].ox -= ux * push
+				items[i].oy -= uy * push
+				items[j].ox += ux * push
+				items[j].oy += uy * push
+				moved = true
+			}
+		}
+		if (!moved) break
+	}
+	for (let i = 0; i < items.length; i++) {
+		pinShift[items[i].id] = [items[i].ox / zoom, items[i].oy / zoom]
+	}
+}
+
+function pinX(sc: any): number {
+	const s = pinShift[sc.id]
+	return s ? sc.screenX + s[0] : sc.screenX
+}
+
+function pinY(sc: any): number {
+	const s = pinShift[sc.id]
+	return s ? sc.screenY + s[1] : sc.screenY
+}
+
+// Hermite 样条：曲线严格穿过每个锚点。中点二次贝塞尔不插值内部节点，
+// 遇到折返（长安·终南山、幽州）会切角，路线便接不到针上。
+// 切线按相邻段长限幅，防止间距悬殊时绕圈。
+function sampleSmoothPath(pts: number[][], perSeg: number): number[][] {
+	const out: number[][] = []
+	const n = pts.length
+	if (n === 0) return out
+	out.push([pts[0][0], pts[0][1]])
+	if (n === 1) return out
+	if (n === 2) {
+		out.push([pts[1][0], pts[1][1]])
+		return out
+	}
+	const tan: number[][] = []
+	for (let i = 0; i < n; i++) {
+		const prev = pts[i > 0 ? i - 1 : 0]
+		const next = pts[i < n - 1 ? i + 1 : n - 1]
+		let tx = (next[0] - prev[0]) * 0.5
+		let ty = (next[1] - prev[1]) * 0.5
+		const inLen = i > 0 ? Math.sqrt((pts[i][0] - pts[i-1][0]) * (pts[i][0] - pts[i-1][0]) + (pts[i][1] - pts[i-1][1]) * (pts[i][1] - pts[i-1][1])) : 0
+		const outLen = i < n - 1 ? Math.sqrt((pts[i+1][0] - pts[i][0]) * (pts[i+1][0] - pts[i][0]) + (pts[i+1][1] - pts[i][1]) * (pts[i+1][1] - pts[i][1])) : 0
+		const cap = 0.5 * (inLen > 0 && outLen > 0 ? Math.min(inLen, outLen) : Math.max(inLen, outLen))
+		const mag = Math.sqrt(tx * tx + ty * ty)
+		if (mag > cap && mag > 0) {
+			tx = tx / mag * cap
+			ty = ty / mag * cap
+		}
+		tan.push([tx, ty])
+	}
+	for (let i = 0; i < n - 1; i++) {
+		const p0 = pts[i]
+		const p1 = pts[i + 1]
+		const m0 = tan[i]
+		const m1 = tan[i + 1]
+		for (let k = 1; k <= perSeg; k++) {
+			const t = k / perSeg
+			const t2 = t * t
+			const t3 = t2 * t
+			out.push([
+				(2 * t3 - 3 * t2 + 1) * p0[0] + (t3 - 2 * t2 + t) * m0[0] + (-2 * t3 + 3 * t2) * p1[0] + (t3 - t2) * m1[0],
+				(2 * t3 - 3 * t2 + 1) * p0[1] + (t3 - 2 * t2 + t) * m0[1] + (-2 * t3 + 3 * t2) * p1[1] + (t3 - t2) * m1[1]
+			])
+		}
+	}
+	return out
+}
+
+// 小程序 canvas 的 setLineDash 在细线/半透明下整段消失，虚线一律按弧长手工切段
+function strokeDashedPoly(ctx: any, dense: number[][], dash: number, gap: number) {
+	if (dense.length < 2 || dash <= 0) return
+	const cum: number[] = [0]
+	for (let i = 1; i < dense.length; i++) {
+		const a = dense[i - 1]
+		const b = dense[i]
+		cum.push(cum[i - 1] + Math.sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1])))
+	}
+	const total = cum[cum.length - 1]
+	if (!(total > 0)) return
+
+	const at = (s: number): number[] => {
+		if (s <= 0) return dense[0]
+		if (s >= total) return dense[dense.length - 1]
+		let lo = 0
+		let hi = cum.length - 1
+		while (lo < hi - 1) {
+			const mid = (lo + hi) >> 1
+			if (cum[mid] <= s) { lo = mid } else { hi = mid }
+		}
+		const segLen = cum[hi] - cum[lo]
+		const t = segLen > 0 ? (s - cum[lo]) / segLen : 0
+		return [dense[lo][0] + (dense[hi][0] - dense[lo][0]) * t, dense[lo][1] + (dense[hi][1] - dense[lo][1]) * t]
+	}
+
+	const steps = 6
+	ctx.beginPath()
+	let s = 0
+	while (s < total) {
+		const segEnd = s + dash < total ? s + dash : total
+		const p0 = at(s)
+		ctx.moveTo(p0[0], p0[1])
+		for (let k = 1; k <= steps; k++) {
+			const p = at(s + (segEnd - s) * k / steps)
+			ctx.lineTo(p[0], p[1])
+		}
+		s = segEnd + gap
+	}
+	ctx.stroke()
+}
+
+// 圆角矩形：小程序 canvas 没有 roundRect，用 arc 手搭
+function canvasRoundRect(ctx: any, x: number, y: number, w: number, h: number, r: number) {
+	ctx.beginPath()
+	ctx.moveTo(x + r, y)
+	ctx.lineTo(x + w - r, y)
+	ctx.arc(x + w - r, y + r, r, -Math.PI / 2, 0)
+	ctx.lineTo(x + w, y + h - r)
+	ctx.arc(x + w - r, y + h - r, r, 0, Math.PI / 2)
+	ctx.lineTo(x + r, y + h)
+	ctx.arc(x + r, y + h - r, r, Math.PI / 2, Math.PI)
+	ctx.lineTo(x, y + r)
+	ctx.arc(x + r, y + r, r, Math.PI, Math.PI * 1.5)
+	ctx.closePath()
+}
+
+// 按 measureText 逐字折行，超出 maxLines 以省略号收尾
+function wrapCanvasText(ctx: any, text: string, maxW: number, maxLines: number): string[] {
+	const all: string[] = []
+	let cur = ''
+	for (let i = 0; i < text.length; i++) {
+		const ch = text.substring(i, i + 1)
+		const trial = cur + ch
+		if (cur !== '' && ctx.measureText(trial).width > maxW) {
+			all.push(cur)
+			cur = ch
+		} else {
+			cur = trial
+		}
+	}
+	if (cur !== '') all.push(cur)
+	if (all.length <= maxLines) return all
+	const cut = all.slice(0, maxLines)
+	cut[maxLines - 1] = cut[maxLines - 1] + '…'
+	return cut
+}
+
+// 字号缩到能放进卡片宽度，返回缩放后的屏幕字号
+function fitFontPx(ctx: any, text: string, wantPx: number, maxPx: number, bold: boolean, zoom: number): number {
+	const flag = bold ? 'bold ' : ''
+	ctx.font = `${flag}${Math.round(wantPx / zoom * 10) / 10}px serif`
+	const wPx = ctx.measureText(text).width * zoom
+	if (!(wPx > 0) || wPx <= maxPx) return wantPx
+	return wantPx * maxPx / wPx
+}
+
+// 锚点处的详情浮窗：画在针旁，随地图一起平移缩放，屏幕尺寸恒定
+// 浮窗分两步：先算版式（不画），再落笔。
+// 分成两步是为了让「友人行迹」图层能提前把卡片外接框登记进避让表——卡片是不透明浮窗，
+// 地名要是排在它下面等于白画。
+interface CalloutLayout {
+	px: number
+	py: number
+	bx: number
+	by: number
+	wW: number
+	wH: number
+	tF: number
+	sF: number
+	bodyLines: string[]
+	quoteLines: string[]
+	padX: number
+	padY: number
+	titleGap: number
+	subGap: number
+	bodyLh: number
+	titleStr: string
+	subStr: string
+}
+
+function layoutCallout(
+	ctx: any,
+	px: number,
+	py: number,
+	titleStr: string,
+	subStr: string,
+	bodyStr: string,
+	quoteStr: string,
+	zoom: number
+): CalloutLayout {
+	const padX = 10
+	const padY = 9
+	const titlePx = 12.5
+	const subPx = 10.5
+	const bodyPx = 10.5
+	const bodyLh = 15
+	const titleGap = 4
+	const subGap = 6
+	const mPx = 6
+	const gapX = 13
+	// 选中锚点时镜头把它摆正中心，所以卡片宽度上限就是「半边窗口减去引线和安全边距」。
+	// 固定 190 在 375 宽的小窗里两侧都塞不下，只能压住针。再留 3px 余量，避免浮点相等时判成放不下。
+	const sideRoom = Math.floor(canvasWidth / 2 - gapX - mPx - 3)
+	let cardW = 190
+	if (cardW > sideRoom) cardW = sideRoom
+	if (cardW < 118) cardW = 118
+	const innerPx = cardW - padX * 2 - 6
+
+	const tF = fitFontPx(ctx, titleStr, titlePx, innerPx, true, zoom)
+	const sF = fitFontPx(ctx, subStr, subPx, innerPx, false, zoom)
+	// 正文行数同时受窗口高度约束，矮窗里宁可截断也不要溢出画面
+	let maxLines = 4
+	const headH = padY * 2 + tF + titleGap + sF + subGap
+	const quoteRoomPx = quoteStr.length > 0 ? bodyLh + 5 : 0
+	const lineRoom = Math.floor((canvasHeight - mPx * 2 - headH - quoteRoomPx) / bodyLh)
+	if (lineRoom < maxLines) maxLines = lineRoom
+	if (maxLines < 1) maxLines = 1
+	ctx.font = `${Math.round(bodyPx / zoom * 10) / 10}px serif`
+	const bodyLines = wrapCanvasText(ctx, bodyStr, innerPx / zoom, maxLines)
+	let quoteLines: string[] = []
+	if (quoteStr.length > 0) {
+		ctx.font = `italic ${Math.round(bodyPx / zoom * 10) / 10}px serif`
+		quoteLines = wrapCanvasText(ctx, quoteStr, innerPx / zoom, 3)
+	}
+
+	const cardH = padY * 2 + tF + titleGap + sF + subGap + bodyLines.length * bodyLh
+		+ (quoteLines.length > 0 ? 5 + quoteLines.length * bodyLh : 0)
+
+	const wW = cardW / zoom
+	const wH = cardH / zoom
+	const m = mPx / zoom
+	const gY = 11 / zoom
+	const viewL = camera.value.x - canvasWidth / 2 / zoom
+	const viewR = camera.value.x + canvasWidth / 2 / zoom
+	const viewT = camera.value.y - canvasHeight / 2 / zoom
+	const viewB = camera.value.y + canvasHeight / 2 / zoom
+
+	// 优先右侧，其次左侧；两侧都放不下就翻到针的正下/正上方
+	let bx: number
+	let by: number
+	if (px + gapX / zoom + wW <= viewR - m) {
+		bx = px + gapX / zoom
+		by = py - wH / 2
+	} else if (px - gapX / zoom - wW >= viewL + m) {
+		bx = px - gapX / zoom - wW
+		by = py - wH / 2
+	} else {
+		bx = px - wW / 2
+		if (py + gY + wH <= viewB - m) {
+			by = py + gY
+		} else if (py - gY - wH >= viewT + m) {
+			by = py - gY - wH
+		} else {
+			by = py + gY
+		}
+	}
+	if (bx < viewL + m) bx = viewL + m
+	if (bx + wW > viewR - m) bx = viewR - wW - m
+	if (by < viewT + m) by = viewT + m
+	if (by + wH > viewB - m) by = viewB - wH - m
+
+	const out: CalloutLayout = {
+		px: px, py: py, bx: bx, by: by, wW: wW, wH: wH, tF: tF, sF: sF,
+		bodyLines: bodyLines, quoteLines: quoteLines,
+		padX: padX, padY: padY, titleGap: titleGap, subGap: subGap, bodyLh: bodyLh,
+		titleStr: titleStr, subStr: subStr
+	}
+	return out
+}
+
+function paintCallout(ctx: any, L: CalloutLayout, accent: string, zoom: number) {
+	// 针到卡片最近点的引线；针被卡片盖住时不画，避免留一个零长线头
+	const ax = L.px < L.bx ? L.bx : (L.px > L.bx + L.wW ? L.bx + L.wW : L.px)
+	const ay = L.py < L.by ? L.by : (L.py > L.by + L.wH ? L.by + L.wH : L.py)
+	if (ax !== L.px || ay !== L.py) {
+		ctx.strokeStyle = '#8c3224'
+		ctx.lineWidth = 1.2 / zoom
+		ctx.beginPath()
+		ctx.moveTo(L.px, L.py)
+		ctx.lineTo(ax, ay)
+		ctx.stroke()
+	}
+
+	canvasRoundRect(ctx, L.bx, L.by, L.wW, L.wH, 7 / zoom)
+	ctx.fillStyle = 'rgba(247, 242, 230, 0.96)'
+	ctx.fill()
+	ctx.strokeStyle = 'rgba(140, 50, 36, 0.45)'
+	ctx.lineWidth = 1 / zoom
+	ctx.stroke()
+	ctx.fillStyle = accent
+	ctx.fillRect(L.bx, L.by + 3 / zoom, 3 / zoom, L.wH - 6 / zoom)
+
+	ctx.textAlign = 'left'
+	ctx.textBaseline = 'middle'
+	const tx = L.bx + (L.padX + 4) / zoom
+	ctx.font = `bold ${Math.round(L.tF / zoom * 10) / 10}px serif`
+	ctx.fillStyle = '#8c3224'
+	ctx.fillText(L.titleStr, tx, L.by + (L.padY + L.tF / 2) / zoom)
+	ctx.font = `${Math.round(L.sF / zoom * 10) / 10}px serif`
+	ctx.fillStyle = '#a06b3e'
+	ctx.fillText(L.subStr, tx, L.by + (L.padY + L.tF + L.titleGap + L.sF / 2) / zoom)
+	ctx.font = `${Math.round(10.5 / zoom * 10) / 10}px serif`
+	ctx.fillStyle = '#4f4234'
+	for (let i = 0; i < L.bodyLines.length; i++) {
+		ctx.fillText(L.bodyLines[i], tx,
+			L.by + (L.padY + L.tF + L.titleGap + L.sF + L.subGap + L.bodyLh * i + L.bodyLh / 2) / zoom)
+	}
+	if (L.quoteLines.length > 0) {
+		const quoteTop = L.padY + L.tF + L.titleGap + L.sF + L.subGap + L.bodyLines.length * L.bodyLh + 5
+		ctx.font = `italic ${Math.round(10.5 / zoom * 10) / 10}px serif`
+		ctx.fillStyle = '#7a6248'
+		for (let i = 0; i < L.quoteLines.length; i++) {
+			ctx.fillText(L.quoteLines[i], tx, L.by + (quoteTop + L.bodyLh * i + L.bodyLh / 2) / zoom)
+		}
+	}
+}
+
+function drawCalloutCard(
+	ctx: any,
+	px: number,
+	py: number,
+	titleStr: string,
+	subStr: string,
+	bodyStr: string,
+	quoteStr: string,
+	accent: string,
+	zoom: number
+) {
+	paintCallout(ctx, layoutCallout(ctx, px, py, titleStr, subStr, bodyStr, quoteStr, zoom), accent, zoom)
+}
+
+function drawSceneCallout(ctx: any, scene: any, stageColor: string, num: number, zoom: number) {
+	const titleStr = scene.year + ' ' + shortPlace(scene.locationName)
+	const subStr = '第 ' + num + ' 站 · ' + scene.name
+	drawCalloutCard(ctx, pinX(scene), pinY(scene), titleStr, subStr, scene.background, '', stageColor, zoom)
+}
+
+// 网页版 .journey-dir-mark 的方向三角（path d="M-4.5 -3.15L3.55 0L-4.5 3.15L-2.3 0Z"），
+// CSS 里是 paint-order: stroke fill，所以小程序上先描宣纸边再填诗人色
+function drawJourneyChevron(ctx: any, x: number, y: number, angleDeg: number, color: string, zoom: number) {
+	ctx.save()
+	ctx.translate(x, y)
+	ctx.rotate(angleDeg * Math.PI / 180)
+	ctx.scale(1 / zoom, 1 / zoom)
+	ctx.beginPath()
+	ctx.moveTo(-4.5, -3.15)
+	ctx.lineTo(3.55, 0)
+	ctx.lineTo(-4.5, 3.15)
+	ctx.lineTo(-2.3, 0)
+	ctx.closePath()
+	ctx.lineJoin = 'round'
+	ctx.lineCap = 'round'
+	ctx.strokeStyle = 'rgba(252, 248, 240, 0.96)'
+	ctx.lineWidth = 1.25
+	ctx.stroke()
+	ctx.fillStyle = color
+	ctx.fill()
+	ctx.restore()
+}
+
+// 友人行迹叠图：网页版 #grp-journey 的 halo 垫底 + thread 虚线 + 方向标 + 编号针 + 地名。
+// 选中某位诗人后，其余轨迹按 .is-other-era 的 0.32 透明度退到背景，选中那条最后画、压在顶层
+function drawFriendJourneys(ctx: any, zoom: number) {
+	const perSeg = 12
+	const journeys = FRIEND_JOURNEYS
+	const offsets: number[] = []
+	let acc = 0
+	for (let ji = 0; ji < journeys.length; ji++) {
+		offsets.push(acc)
+		acc += journeys[ji].stops ? journeys[ji].stops.length : 0
+	}
+
+	for (let pass = 0; pass < 2; pass++) {
+		for (let ji = 0; ji < journeys.length; ji++) {
+			const j = journeys[ji]
+			if (!j || !j.stops || j.stops.length < 2) continue
+			const isActive = activeJourneyKey.value === j.key
+			if (pass === 0 ? isActive : !isActive) continue
+
+			const dim = activeJourneyKey.value !== '' && !isActive
+			const alpha = dim ? 0.32 : 1
+			const pts: number[][] = []
+			for (let si = 0; si < j.stops.length; si++) {
+				pts.push([j.stops[si].screenX, j.stops[si].screenY])
+			}
+			const dense = sampleSmoothPath(pts, perSeg)
+			if (dense.length < 2) continue
+
+			ctx.save()
+			ctx.globalAlpha = alpha
+			ctx.lineCap = 'round'
+			ctx.lineJoin = 'round'
+			ctx.setLineDash([])
+
+			ctx.strokeStyle = 'rgba(252, 248, 240, 0.94)'
+			ctx.lineWidth = (isActive ? 5.2 : 4.2) / zoom
+			ctx.beginPath()
+			ctx.moveTo(dense[0][0], dense[0][1])
+			for (let p = 1; p < dense.length; p++) {
+				ctx.lineTo(dense[p][0], dense[p][1])
+			}
+			ctx.stroke()
+
+			ctx.strokeStyle = j.color
+			ctx.lineWidth = (isActive ? 2.55 : 1.8) / zoom
+			ctx.globalAlpha = alpha * (isActive ? 0.96 : 0.82)
+			strokeDashedPoly(ctx, dense, 8 / zoom, 3.8 / zoom)
+			ctx.globalAlpha = alpha
+
+			// 网页版只在弦长 ≥20 屏幕像素的段落中点放方向标，彼此间距 ≥15 像素
+			const marks: number[][] = []
+			for (let s = 0; s < pts.length - 1; s++) {
+				const chordPx = Math.sqrt((pts[s + 1][0] - pts[s][0]) * (pts[s + 1][0] - pts[s][0])
+					+ (pts[s + 1][1] - pts[s][1]) * (pts[s + 1][1] - pts[s][1])) * zoom
+				if (chordPx < 20) continue
+				const mi = s * perSeg + perSeg / 2
+				const mid = dense[mi]
+				const prv = dense[mi - 1]
+				if (!mid || !prv) continue
+				let crowded = false
+				for (let m = 0; m < marks.length; m++) {
+					if (Math.sqrt((marks[m][0] - mid[0]) * (marks[m][0] - mid[0])
+						+ (marks[m][1] - mid[1]) * (marks[m][1] - mid[1])) * zoom < 15) {
+						crowded = true
+						break
+					}
+				}
+				if (crowded) continue
+				marks.push(mid)
+				const ang = Math.atan2(mid[1] - prv[1], mid[0] - prv[0]) * 180 / Math.PI
+				drawJourneyChevron(ctx, mid[0], mid[1], ang, j.color, zoom)
+			}
+
+			for (let si = 0; si < j.stops.length; si++) {
+				const st = j.stops[si]
+				const x = st.screenX
+				const y = st.screenY
+				const sx = (x - camera.value.x) * zoom + canvasWidth / 2
+				const sy = (y - camera.value.y) * zoom + canvasHeight / 2
+				if (sx < -40 || sx > canvasWidth + 40 || sy < -40 || sy > canvasHeight + 40) continue
+				const isSel = selectedFriendIdx.value === offsets[ji] + si
+				reserveBox(sx - 8, sy - 8, 16, 16)
+
+				const r = (isSel ? 7.6 : 5.8) / zoom
+				if (isSel) {
+					const pr = (11.8 + waveOffset * 0.2) / zoom
+					ctx.beginPath()
+					ctx.arc(x, y, pr, 0, Math.PI * 2)
+					ctx.strokeStyle = j.color
+					ctx.globalAlpha = alpha * Math.max(0, 0.6 * (1 - waveOffset / 18))
+					ctx.lineWidth = 1.3 / zoom
+					ctx.stroke()
+					ctx.globalAlpha = alpha
+				}
+				ctx.beginPath()
+				ctx.arc(x, y, r, 0, Math.PI * 2)
+				ctx.fillStyle = isSel ? j.color : '#fffaf2'
+				ctx.fill()
+				ctx.strokeStyle = isSel ? '#fffaf2' : j.color
+				ctx.lineWidth = (isSel ? 1.8 : 1.45) / zoom
+				ctx.stroke()
+
+				const numPx = labelScreenPx(7.9, zoom) / zoom
+				ctx.font = `bold ${Math.round(numPx * 10) / 10}px sans-serif`
+				ctx.fillStyle = isSel ? '#fffaf2' : j.color
+				ctx.textAlign = 'center'
+				ctx.textBaseline = 'middle'
+				ctx.fillText(String(si + 1), x, y + 0.5 / zoom)
+			}
+			ctx.restore()
+		}
+	}
+
+	// 选中站点的详情浮窗：先量版式并把卡片屏幕框登记进避让表，再画地名。
+	// 顺序反过来的话，浮窗是不透明的，排在它下面的地名等于白画一遍。
+	const sel = friendStops.value[selectedFriendIdx.value]
+	let selCard: CalloutLayout | null = null
+	if (sel) {
+		const titleStr = String(sel.stop.year) + ' ' + pinPlaceName(sel.stop.ancientZh)
+		const subStr = sel.poetZh + ' · 第 ' + sel.stepNum + ' 站 · ' + sel.stop.titleZh
+		const bodyStr = String(sel.stop.descZh) + '（今' + String(sel.stop.modernZh) + '）'
+		selCard = layoutCallout(ctx, sel.stop.screenX, sel.stop.screenY, titleStr, subStr, bodyStr,
+			String(sel.stop.quoteZh), zoom)
+		const cbx = (selCard.bx - camera.value.x) * zoom + canvasWidth / 2
+		const cby = (selCard.by - camera.value.y) * zoom + canvasHeight / 2
+		reserveBox(cbx - 2, cby - 2, selCard.wW * zoom + 4, selCard.wH * zoom + 4)
+	}
+
+	// 地名注记：网页版 .jn-label 在针上方、10.2px 衬线加粗。
+	// 但本引擎按 1/√z 放大字号（缩小地图时字反而更大），固定 11.5 像素会被自家针的 16 像素占位框吃掉，
+	// 所以偏移量必须跟着屏幕字号走：针占位半高 8 + 文字盒半高。
+	if (layerOn.value.labels) {
+		const all = friendStops.value
+		const labelFontPx = labelScreenPx(10.2, zoom)
+		const labelOff = (labelFontPx * 0.575 + 9.2) / zoom
+		for (let lp = 0; lp < 2; lp++) {
+			for (let fi = 0; fi < all.length; fi++) {
+				const f = all[fi]
+				if (selectedFriendIdx.value === fi) continue
+				// 网页版 is-other-era 把非选中诗人的整组（含文字）压到 0.32；
+				// 本引擎的避让表是全屏互斥的，与其让 5 个人抢同一批位置，不如只保留主角的地名
+				if (activeJourneyKey.value.length > 0 && f.journeyKey !== activeJourneyKey.value) continue
+				const sx = (f.stop.screenX - camera.value.x) * zoom + canvasWidth / 2
+				const sy = (f.stop.screenY - camera.value.y) * zoom + canvasHeight / 2
+				if (sx < 0 || sx > canvasWidth || sy < 0 || sy > canvasHeight) continue
+				const nm = pinPlaceName(f.stop.ancientZh)
+				const halfW = labelFontPx * nm.length / 2
+				if (sx - halfW < 2 || sx + halfW > canvasWidth - 2) continue
+				if (sy - labelOff * zoom - labelFontPx * 0.63 < 2) continue
+				const priority = f.journeyKey === activeJourneyKey.value || f.stopIdx === 0
+				if (lp === 0 ? !priority : priority) continue
+				if (lp === 1 && zoom < 1.05) continue
+				tryDrawLabel(ctx, nm, f.stop.screenX, f.stop.screenY - labelOff, 10.2, '#1b1611', true, true, false, 0, zoom)
+			}
+		}
+	}
+
+	if (selCard && sel) paintCallout(ctx, selCard, sel.color, zoom)
+}
+
+// 针下只标地名：去掉「（今…）」与「·」后的具体场所，事件标题交给底部卡片
+function pinPlaceName(locationName: string): string {
+	const paren = locationName.indexOf('（')
+	let out = paren > 0 ? locationName.substring(0, paren) : locationName
+	const dot = out.indexOf('·')
+	if (dot > 0) out = out.substring(0, dot)
+	return out
+}
+
+function reserveBox(left: number, top: number, w: number, h: number) {
+	placedBoxes.push([left, top, w, h])
+}
+
+function isBoxFree(left: number, top: number, w: number, h: number): boolean {
+	for (let i = 0; i < placedBoxes.length; i++) {
+		const b = placedBoxes[i]
+		if (left < b[0] + b[2] && left + w > b[0] && top < b[1] + b[3] && top + h > b[1]) return false
+	}
+	return true
+}
+
+// 与网页版一致：注记字号按「世界单位 × typoScale」绘制，随缩放按 1/√z 收缩，并逐条做碰撞剔除
+let typoScale = 1
+
+// 网页版 _rescaleSvgTypography: s = (1 / sqrt(z)) * mobileTypoBoost, z = 1000 / 可见世界宽度
+function updateTypoScale(zoom: number) {
+	const visibleWorldW = zoom > 0 ? canvasWidth / zoom : 1000
+	const z = 1000 / visibleWorldW
+	const vw = windowWidth.value > 0 ? windowWidth.value : 375
+	const boost = vw <= 640 ? 1.46 : vw <= 900 ? 1.22 : 1.0
+	typoScale = z > 0 ? boost / Math.sqrt(z) : boost
+}
+
+// 手机上按网页版比例缩放会小到不可读，保留 7px 屏幕下限
+function labelScreenPx(fontPx: number, zoom: number): number {
+	const s = fontPx * typoScale * zoom
+	return s < 7 ? 7 : s
+}
+
+function tryDrawLabel(
+	ctx: any,
+	text: string,
+	x: number,
+	y: number,
+	fontPx: number,
+	color: string,
+	bold: boolean,
+	serif: boolean,
+	italic: boolean,
+	rotDeg: number,
+	zoom: number
+): boolean {
+	const sx = (x - camera.value.x) * zoom + canvasWidth / 2
+	const sy = (y - camera.value.y) * zoom + canvasHeight / 2
+	if (sx < -60 || sx > canvasWidth + 60 || sy < -40 || sy > canvasHeight + 40) return false
+
+	const screenPx = labelScreenPx(fontPx, zoom)
+	const drawnFont = screenPx / zoom
+	let chars = 0
+	for (let i = 0; i < text.length; i++) {
+		chars += text.charAt(i) === ' ' ? 0.5 : 1
+	}
+	const w = screenPx * chars
+	const h = screenPx * 1.15
+	const rad = rotDeg * Math.PI / 180
+	const cosA = Math.abs(Math.cos(rad))
+	const sinA = Math.abs(Math.sin(rad))
+	const bw = w * cosA + h * sinA
+	const bh = w * sinA + h * cosA
+	const left = sx - bw / 2
+	const top = sy - bh / 2
+	if (!isBoxFree(left, top, bw, bh)) return false
+	reserveBox(left, top, bw, bh)
+
+	let fontStr = ''
+	if (italic) fontStr += 'italic '
+	if (bold) fontStr += 'bold '
+	fontStr += (Math.round(drawnFont * 10) / 10) + 'px ' + (serif ? 'serif' : 'sans-serif')
+
+	ctx.save()
+	ctx.font = fontStr
+	ctx.fillStyle = color
+	ctx.strokeStyle = '#ffffffF2'
+	ctx.lineWidth = screenPx * 0.23 / zoom
+	ctx.textAlign = 'center'
+	ctx.textBaseline = 'middle'
+	ctx.translate(x, y)
+	if (rotDeg !== 0) ctx.rotate(rad)
+	ctx.strokeText(text, 0, 0)
+	ctx.fillText(text, 0, 0)
+	ctx.restore()
+	return true
+}
+
+// 核心古舆图渲染逻辑
+function drawTangMap() {
+	const ctx = canvasContext
+	if (!ctx) return
+
+	const zoom = camera.value.zoom
+
+	// 1. 宣纸底色
+	ctx.fillStyle = '#f3eee4'
+	ctx.fillRect(0, 0, canvasWidth, canvasHeight)
+
+	ctx.save()
+	ctx.translate(canvasWidth / 2, canvasHeight / 2)
+	ctx.scale(zoom, zoom)
+	ctx.translate(-camera.value.x, -camera.value.y)
+
+	// 2. 青绿山川古风地形晕渲底图
+	if (terrainImageObj) {
+		ctx.save()
+		ctx.globalAlpha = 0.48
+		const tb = ATLAS_BOUNDS.terrainBox
+		ctx.drawImage(terrainImageObj, tb.x, tb.y, tb.w, tb.h)
+		ctx.restore()
+	}
+
+	// 3. 大唐各道多边形与周边政权边界
+	const regions = layerOn.value.regions ? (TANG_REGIONS || []) : []
+	for (let i = 0; i < regions.length; i++) {
+		const reg = regions[i]
+		if (!reg || !reg.rings || !Array.isArray(reg.rings) || reg.rings.length === 0) continue
+
+		ctx.save()
+		ctx.fillStyle = reg.fill || 'transparent'
+		ctx.strokeStyle = reg.stroke || '#8c5a2b'
+		ctx.lineWidth = (reg.strokeWidth || 1) / zoom
+		ctx.lineJoin = 'round'
+		const hasStroke = reg.stroke !== 'none' && (reg.strokeWidth || 0) > 0
+		const dashed = !!reg.strokeDash
+
+		for (let r = 0; r < reg.rings.length; r++) {
+			const ring = reg.rings[r]
+			if (!ring || !Array.isArray(ring) || ring.length < 3) continue
+			ctx.beginPath()
+			ctx.moveTo(ring[0][0], ring[0][1])
+			for (let p = 1; p < ring.length; p++) {
+				ctx.lineTo(ring[p][0], ring[p][1])
+			}
+			ctx.closePath()
+			if (reg.fill && reg.fill !== 'transparent') {
+				ctx.fill()
+			}
+			if (!hasStroke) continue
+			if (dashed) {
+				// 网页版 .province-boundary-interior 的 dasharray 5.2 1.8；小程序 setLineDash 不可靠，按弧长手工切段
+				const closed: number[][] = []
+				for (let p = 0; p < ring.length; p++) {
+					closed.push([ring[p][0], ring[p][1]])
+				}
+				closed.push([ring[0][0], ring[0][1]])
+				strokeDashedPoly(ctx, closed, 5.2 / zoom, 1.8 / zoom)
+			} else {
+				ctx.stroke()
+			}
+		}
+		ctx.restore()
+	}
+
+	// 4. 湖泊面（网页版 .hydro-lake：rank 1 为 major，配色更深）
+	const showYear = sliderYear.value
+	if (layerOn.value.rivers && Array.isArray(TANG_LAKES)) {
+		ctx.save()
+		ctx.lineJoin = 'round'
+		for (let i = 0; i < TANG_LAKES.length; i++) {
+			const lk = TANG_LAKES[i]
+			if (!lk || !lk.rings || lk.rings.length === 0) continue
+			if (lk.from > showYear || lk.to < showYear) continue
+			const major = lk.rank <= 1
+			ctx.fillStyle = major ? 'rgba(82, 150, 184, 0.72)' : 'rgba(96, 158, 188, 0.62)'
+			ctx.strokeStyle = major ? 'rgba(34, 98, 130, 0.88)' : 'rgba(44, 108, 138, 0.78)'
+			ctx.lineWidth = (major ? 0.8 : 0.65) / zoom
+			for (let r = 0; r < lk.rings.length; r++) {
+				const ring = lk.rings[r]
+				if (!ring || ring.length < 3) continue
+				ctx.beginPath()
+				ctx.moveTo(ring[0][0], ring[0][1])
+				for (let p = 1; p < ring.length; p++) {
+					ctx.lineTo(ring[p][0], ring[p][1])
+				}
+				ctx.closePath()
+				ctx.fill()
+				ctx.stroke()
+			}
+		}
+		ctx.restore()
+	}
+
+	// 5. 古代水系（黄河、长江、汉水）
+	const rivers = layerOn.value.rivers ? (TANG_RIVERS || []) : []
+	if (Array.isArray(rivers) && rivers.length > 0) {
+		ctx.save()
+		ctx.strokeStyle = '#4a798cAA'
+		ctx.lineWidth = 1.4 / zoom
+		for (let i = 0; i < rivers.length; i++) {
+			const line = rivers[i]
+			if (!line || !Array.isArray(line) || line.length < 2) continue
+			ctx.beginPath()
+			ctx.moveTo(line[0][0], line[0][1])
+			for (let p = 1; p < line.length; p++) {
+				ctx.lineTo(line[p][0], line[p][1])
+			}
+			ctx.stroke()
+		}
+		ctx.restore()
+	}
+
+	// 6. 图层注记：沿用网页版的分级避让顺序
+	//    场景针 > 都城 > 主城 > 政权(唐→对峙→都护府→周边) > 次城 > 十道 > 山川水系
+	updateTypoScale(zoom)
+	placedBoxes = []
+	sceneLabelOk = {}
+	scenePinText = {}
+	const curStops = showLegacyStops.value ? (stops.value || []) : []
+	// 概览只留针与编号，地名要放大到阶段/场景视野才显示；当前播放到的针例外，始终带地名
+	const showPinText = zoom >= 0.85
+
+	// 先收集本帧可见的场景针，做屏幕斥力展开，再为针与地名预留位置（针的优先级最高，底图文字需避让）
+	const visibleScenes: any[] = []
+	for (let si = 0; si < trajectoryStages.value.length; si++) {
+		if (selectedStageIndex.value !== -1 && selectedStageIndex.value !== si) continue
+		const stage = trajectoryStages.value[si]
+		if (!stage) continue
+		for (const sc of stage.scenes) {
+			if (!sc) continue
+			const px = (sc.screenX - camera.value.x) * zoom + canvasWidth / 2
+			const py = (sc.screenY - camera.value.y) * zoom + canvasHeight / 2
+			if (px < -30 || px > canvasWidth + 30 || py < -30 || py > canvasHeight + 30) continue
+			visibleScenes.push(sc)
+		}
+	}
+	computePinShifts(zoom, visibleScenes)
+
+	for (let i = 0; i < visibleScenes.length; i++) {
+		const sc = visibleScenes[i]
+		const px = (pinX(sc) - camera.value.x) * zoom + canvasWidth / 2
+		const py = (pinY(sc) - camera.value.y) * zoom + canvasHeight / 2
+		reserveBox(px - 8, py - 8, 16, 16)
+	}
+	if (layerOn.value.labels) {
+		const jnPx = labelScreenPx(10.2, zoom)
+		// 当前播放到的针优先带地名，不参与避让淘汰
+		for (let i = 0; i < visibleScenes.length; i++) {
+			const sc = visibleScenes[i]
+			if (sc.id !== selectedSceneId.value) continue
+			const pinText = pinPlaceName(sc.locationName)
+			const px = (pinX(sc) - camera.value.x) * zoom + canvasWidth / 2
+			const py = (pinY(sc) - camera.value.y) * zoom + canvasHeight / 2
+			const lw = jnPx * pinText.length
+			const lh = jnPx * 1.15
+			reserveBox(px - lw / 2, py + 8 + jnPx * 0.72 - lh / 2, lw, lh)
+			sceneLabelOk[sc.id] = true
+			scenePinText[sc.id] = pinText
+		}
+		if (showPinText) {
+			for (let i = 0; i < visibleScenes.length; i++) {
+				const sc = visibleScenes[i]
+				if (sceneLabelOk[sc.id] === true) continue
+				const pinText = pinPlaceName(sc.locationName)
+				const px = (pinX(sc) - camera.value.x) * zoom + canvasWidth / 2
+				const py = (pinY(sc) - camera.value.y) * zoom + canvasHeight / 2
+				const lw = jnPx * pinText.length
+				const lh = jnPx * 1.15
+				const left = px - lw / 2
+				const top = py + 8 + jnPx * 0.72 - lh / 2
+				if (isBoxFree(left, top, lw, lh)) {
+					reserveBox(left, top, lw, lh)
+					sceneLabelOk[sc.id] = true
+					scenePinText[sc.id] = pinText
+				}
+			}
+		}
+	}
+
+	if (layerOn.value.labels && layerOn.value.pref) {
+		const cities = TANG_CITY_LABELS || []
+		for (let pass = 0; pass < 3; pass++) {
+			for (let i = 0; i < cities.length; i++) {
+				const c = cities[i]
+				if (!c) continue
+				if (c.from > showYear || c.to < showYear) continue
+				const isCap = c.cap === 1
+				const isT2 = c.t2 === 1
+				if (pass === 0 ? !isCap : pass === 1 ? (isCap || isT2) : !isT2) continue
+				const fontPx = isCap ? 10.6 : isT2 ? 8.5 : 9.4
+				tryDrawLabel(ctx, c.text, c.x, c.y, fontPx, isCap ? '#72190b' : '#1c1713', true, true, false, 0, zoom)
+			}
+		}
+	}
+
+	if (layerOn.value.labels && layerOn.value.polity) {
+		const polys = TANG_POLITY_LABELS || []
+		const roles = ['main', 'rival', 'protectorate', 'neighbor']
+		for (let ri = 0; ri < roles.length; ri++) {
+			for (let i = 0; i < polys.length; i++) {
+				const p = polys[i]
+				if (!p || p.role !== roles[ri]) continue
+				let size = 14
+				let color = '#6b6257'
+				let bold = false
+				if (p.role === 'main') { size = 19; color = '#8a3c1c'; bold = true }
+				else if (p.role === 'rival') { size = 15; color = '#6d4a34'; bold = true }
+				else if (p.role === 'protectorate') { size = 12; color = '#8b6b1f'; bold = true }
+				tryDrawLabel(ctx, p.text, p.x, p.y, size, color, bold, true, false, 0, zoom)
+			}
+		}
+	}
+
+	if (layerOn.value.labels && layerOn.value.daoNames) {
+		const daoLabels = TANG_DAO_LABELS || []
+		for (let i = 0; i < daoLabels.length; i++) {
+			const d = daoLabels[i]
+			if (!d) continue
+			tryDrawLabel(ctx, d.text, d.x, d.y, 9.4, '#6e4f30', false, true, false, 0, zoom)
+		}
+	}
+
+	if (layerOn.value.labels && layerOn.value.rivers) {
+		const hydroLabels = TANG_RIVER_LABELS || []
+		for (let i = 0; i < hydroLabels.length; i++) {
+			const r = hydroLabels[i]
+			if (!r) continue
+			const isRange = r.kind === 'range' || r.kind === 'desert'
+			let size = 6.8
+			if (r.kind === 'trunk') size = 8
+			else if (r.kind === 'range') size = 7.2
+			else if (r.kind === 'desert') size = 9
+			tryDrawLabel(ctx, r.text, r.x, r.y, size, isRange ? '#7a6a4d' : '#2c596b', false, false, !isRange, isRange ? 0 : r.rot, zoom)
+		}
+	}
+
+	// 7. 旧十二站壮游路线 (平滑贝塞尔曲线)
+	if (curStops.length >= 2) {
+		ctx.save()
+		ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)'
+		ctx.lineWidth = 5.5 / zoom
+		ctx.lineCap = 'round'
+		ctx.lineJoin = 'round'
+		ctx.beginPath()
+		ctx.moveTo(curStops[0].screenX, curStops[0].screenY)
+		for (let i = 1; i < curStops.length; i++) {
+			const pPrev = curStops[i - 1]
+			const pCurr = curStops[i]
+			const cpx = (pPrev.screenX + pCurr.screenX) / 2
+			const cpy = (pPrev.screenY + pCurr.screenY) / 2
+			ctx.quadraticCurveTo(pPrev.screenX, pPrev.screenY, cpx, cpy)
+		}
+		const lastPt = curStops[curStops.length - 1]
+		ctx.lineTo(lastPt.screenX, lastPt.screenY)
+		ctx.stroke()
+
+		ctx.strokeStyle = '#c0392b'
+		ctx.lineWidth = 2.4 / zoom
+		ctx.setLineDash([5 / zoom, 3.5 / zoom])
+		ctx.stroke()
+		ctx.restore()
+	}
+
+	// 8. 旧十二站地标
+	for (let i = 0; i < curStops.length; i++) {
+		const st = curStops[i]
+		if (!st) continue
+		const isCurrent = i === currentIndex.value
+
+		ctx.save()
+
+		// 当前选中站点：波纹扩散动效
+		if (isCurrent) {
+			const waveRadius = (10 + waveOffset) / zoom
+			const waveAlpha = Math.max(0, 0.45 * (1 - waveOffset / 18))
+			ctx.beginPath()
+			ctx.arc(st.screenX, st.screenY, waveRadius, 0, Math.PI * 2)
+			ctx.strokeStyle = `rgba(192, 57, 43, ${waveAlpha})`
+			ctx.lineWidth = 2 / zoom
+			ctx.stroke()
+
+			ctx.beginPath()
+			ctx.arc(st.screenX, st.screenY, 11 / zoom, 0, Math.PI * 2)
+			ctx.fillStyle = 'rgba(192, 57, 43, 0.22)'
+			ctx.fill()
+		}
+
+		// 站点徽标圆环 (白色外圈 + 朱砂红心)
+		const radius = (isCurrent ? 7.5 : 6) / zoom
+		ctx.beginPath()
+		ctx.arc(st.screenX, st.screenY, radius + 1.6 / zoom, 0, Math.PI * 2)
+		ctx.fillStyle = '#ffffff'
+		ctx.fill()
+		ctx.shadowColor = 'rgba(0,0,0,0.25)'
+		ctx.shadowBlur = 4
+
+		ctx.beginPath()
+		ctx.arc(st.screenX, st.screenY, radius, 0, Math.PI * 2)
+		ctx.fillStyle = isCurrent ? '#a93226' : '#c0392b'
+		ctx.fill()
+
+		// 站点白色数字编号 1~12
+		ctx.font = `bold ${Math.round(8 / zoom + 4.5)}px sans-serif`
+		ctx.fillStyle = '#ffffff'
+		ctx.textAlign = 'center'
+		ctx.textBaseline = 'middle'
+		ctx.fillText(String(i + 1), st.screenX, st.screenY)
+
+		// 站点名称与防遮挡排版
+		if (layerOn.value.labels) {
+		ctx.font = `${isCurrent ? 'bold 13px' : '11px'} serif`
+		ctx.fillStyle = isCurrent ? '#a93226' : '#2c251e'
+		ctx.strokeStyle = '#ffffffF8'
+		ctx.lineWidth = 3.5 / zoom
+		ctx.textAlign = 'center'
+		ctx.textBaseline = 'middle'
+
+		let textX = st.screenX
+		let textY = st.screenY + radius + 10 / zoom
+
+		if (st.name.includes('长安') || st.name.includes('扬州') || st.name.includes('睢阳')) {
+			textY = st.screenY - radius - 10 / zoom
+		} else if (st.name.includes('洛阳') || st.name.includes('荆门') || st.name.includes('安陆')) {
+			textX = st.screenX + radius + 14 / zoom
+			textY = st.screenY
+			ctx.textAlign = 'left'
+		} else if (st.name.includes('白帝城') || st.name.includes('青莲')) {
+			textX = st.screenX - radius - 14 / zoom
+			textY = st.screenY
+			ctx.textAlign = 'right'
+		}
+
+		ctx.strokeText(st.name, textX, textY)
+		ctx.fillText(st.name, textX, textY)
+		}
+
+		ctx.restore()
+	}
+
+	// 9. 李白五阶段人生轨迹路线
+	// 编号与阶段色提到函数作用域：场景浮窗要画在友人行迹叠图之后，取值却在这里
+	let globalSceneNum = 0
+	const sceneNumberMap: Record<string, number> = {}
+	const sceneStageColor: Record<string, string> = {}
+	if (showTrajectory.value && trajectoryStages.value.length > 0) {
+		for (const st of trajectoryStages.value) {
+			if (!st) continue
+			for (const sc of st.scenes) {
+				if (!sc) continue
+				globalSceneNum++
+				sceneNumberMap[sc.id] = globalSceneNum
+				sceneStageColor[sc.id] = st.color || '#c9372c'
+			}
+		}
+		for (let si = 0; si < trajectoryStages.value.length; si++) {
+			const stage = trajectoryStages.value[si]
+			if (!stage) continue
+
+			// 如果选择了特定阶段，只显示该阶段
+			if (selectedStageIndex.value !== -1 && selectedStageIndex.value !== si) continue
+
+			// 折线端点取位移后的针坐标，路线才会接在针上（原始 route.points 是未位移的坐标）
+			const routePts: number[][] = []
+			// 碎叶不是 29 场景之一，只作为蜀中阶段的出生地引线；不进取景，否则全图会被拉到西域
+			if (si === 0 && LIBAI_LOCATIONS['suiye']) {
+				const sy = LIBAI_LOCATIONS['suiye']
+				routePts.push([sy.x, sy.y])
+			}
+			for (let sc = 0; sc < stage.scenes.length; sc++) {
+				const scene = stage.scenes[sc]
+				if (!scene) continue
+				routePts.push([pinX(scene), pinY(scene)])
+			}
+			if (routePts.length < 2) continue
+
+			ctx.save()
+			// 阶段路线颜色
+			const stageColor = stage.color || '#888888'
+			const isStageSelected = selectedStageIndex.value === si
+
+			const dense = sampleSmoothPath(routePts, 14)
+			ctx.lineCap = 'round'
+			ctx.lineJoin = 'round'
+			ctx.setLineDash([])
+
+			// 网页版 .journey-track-halo：宣纸色实线垫底，让虚线在晕渲底图上仍清晰
+			ctx.strokeStyle = isStageSelected ? '#fdf9f1F7' : '#fcf8f0D6'
+			ctx.lineWidth = (isStageSelected ? 5.2 : 4.2) / zoom
+			ctx.beginPath()
+			ctx.moveTo(dense[0][0], dense[0][1])
+			for (let p = 1; p < dense.length; p++) {
+				ctx.lineTo(dense[p][0], dense[p][1])
+			}
+			ctx.stroke()
+
+			// 网页版 .journey-track-thread：朱砂虚线 dasharray 8 3.8
+			ctx.strokeStyle = isStageSelected ? '#c9372cF5' : '#c9372cA6'
+			ctx.lineWidth = (isStageSelected ? 2.55 : 1.9) / zoom
+			strokeDashedPoly(ctx, dense, 8 / zoom, 3.8 / zoom)
+
+			// 绘制场景标记点（编号圆点）
+			for (const scene of stage.scenes) {
+				if (!scene) continue
+				const sceneNum = sceneNumberMap[scene.id] || 0
+				const isSelected = selectedSceneId.value === scene.id
+				const markerRadius = (isSelected ? 7 : 5.5) / zoom
+				const dotX = pinX(scene)
+				const dotY = pinY(scene)
+
+				ctx.beginPath()
+				ctx.arc(dotX, dotY, markerRadius + 1.2 / zoom, 0, Math.PI * 2)
+				ctx.fillStyle = '#ffffff'
+				ctx.fill()
+
+				ctx.beginPath()
+				ctx.arc(dotX, dotY, markerRadius, 0, Math.PI * 2)
+				ctx.fillStyle = isSelected ? '#c9372c' : stageColor + 'DD'
+				ctx.fill()
+
+				ctx.font = `bold ${Math.round(7 / zoom + 2.5)}px sans-serif`
+				ctx.fillStyle = '#ffffff'
+				ctx.textAlign = 'center'
+				ctx.textBaseline = 'middle'
+				ctx.fillText(String(sceneNum), dotX, dotY)
+
+				if (isSelected) {
+					const pulseRadius = (10 + waveOffset * 0.6) / zoom
+					const pulseAlpha = Math.max(0, 0.4 * (1 - waveOffset / 20))
+					ctx.beginPath()
+					ctx.arc(dotX, dotY, pulseRadius, 0, Math.PI * 2)
+					ctx.strokeStyle = '#c9372c' + Math.round(pulseAlpha * 255).toString(16).padStart(2, '0')
+					ctx.lineWidth = 1.5 / zoom
+					ctx.stroke()
+				}
+
+				// 选中点的名称由详情浮窗承载，针下不再重复一行文字
+				if (layerOn.value.labels && sceneLabelOk[scene.id] && !isSelected) {
+					const pinText = scenePinText[scene.id]
+					const pinPx = labelScreenPx(10.2, zoom)
+					const pinFont = pinPx / zoom
+					ctx.font = `${Math.round(pinFont * 10) / 10}px serif`
+					ctx.fillStyle = '#3c3020'
+					ctx.strokeStyle = '#ffffffF0'
+					ctx.lineWidth = pinPx * 0.23 / zoom
+					ctx.textAlign = 'center'
+					ctx.textBaseline = 'middle'
+					const labelY = dotY + (markerRadius * zoom + pinPx * 0.72) / zoom
+					ctx.strokeText(pinText, dotX, labelY)
+					ctx.fillText(pinText, dotX, labelY)
+				}
+			}
+
+			ctx.restore()
+		}
+	}
+
+	// 10. 友人行迹叠图（网页版 #grp-journey）：画在人生轨迹之上
+	if (showFriendJourneys.value) {
+		drawFriendJourneys(ctx, zoom)
+	}
+
+	// 选中锚点的场景详情浮窗最后落笔，网页版的浮窗本来就是叠在 SVG 之上的 HTML 层，
+	// 行迹轨道从卡片下面穿过会显得脏；同时只允许一张卡片，选中友人行迹站时让位
+	const selScene = currentScene.value
+	if (showTrajectory.value && selScene && selectedFriendIdx.value < 0) {
+		drawSceneCallout(ctx, selScene, sceneStageColor[selScene.id] || '#c9372c', sceneNumberMap[selScene.id] || 0, zoom)
+	}
+
+	ctx.restore()
+}
+
+// 触摸交互：平移与缩放
+function handleTouchStart(e: any) {
+	const touches = e.touches
+	touchStartTime = Date.now()
+	if (touches.length === 1) {
+		lastTouchX = touches[0].x
+		lastTouchY = touches[0].y
+		touchStartX = touches[0].x
+		touchStartY = touches[0].y
+	} else if (touches.length >= 2) {
+		const dx = touches[0].x - touches[1].x
+		const dy = touches[0].y - touches[1].y
+		lastTouchDist = Math.hypot(dx, dy)
+	}
+}
+
+function handleTouchMove(e: any) {
+	const touches = e.touches
+	overviewMode.value = false
+	if (touches.length === 1) {
+		const dx = touches[0].x - lastTouchX
+		const dy = touches[0].y - lastTouchY
+		lastTouchX = touches[0].x
+		lastTouchY = touches[0].y
+
+		camera.value.targetX -= dx / camera.value.zoom
+		camera.value.targetY -= dy / camera.value.zoom
+		camera.value.x = camera.value.targetX
+		camera.value.y = camera.value.targetY
+	} else if (touches.length >= 2) {
+		const dx = touches[0].x - touches[1].x
+		const dy = touches[0].y - touches[1].y
+		const dist = Math.hypot(dx, dy)
+		if (lastTouchDist > 0) {
+			const factor = dist / lastTouchDist
+			const newZoom = Math.max(fitZoom() * 0.75, Math.min(3.8, camera.value.targetZoom * factor))
+			camera.value.targetZoom = newZoom
+			camera.value.zoom = newZoom
+		}
+		lastTouchDist = dist
+	}
+}
+
+function handleTouchEnd(e: any) {
+	const duration = Date.now() - touchStartTime
+	if (duration < 300 && lastTouchDist === 0) {
+		const touchX = touchStartX
+		const touchY = touchStartY
+		const screenWorldX = (touchX - canvasWidth / 2) / camera.value.zoom + camera.value.x
+		const screenWorldY = (touchY - canvasHeight / 2) / camera.value.zoom + camera.value.y
+
+		const hitRadius = 30 / camera.value.zoom
+		const curStops = showLegacyStops.value ? (stops.value || []) : []
+		let closestIdx = -1
+		let closestDist = Infinity
+		let closestSceneId = ''
+		let closestSceneDist = Infinity
+		let friendHit = -1
+		let closestFriendDist = Infinity
+		
+		for (let i = 0; i < curStops.length; i++) {
+			const st = curStops[i]
+			const d = Math.hypot(st.screenX - screenWorldX, st.screenY - screenWorldY)
+			if (d <= hitRadius && d < closestDist) {
+				closestDist = d
+				closestIdx = i
+			}
+		}
+		
+		if (closestIdx >= 0) {
+			cardMode.value = 'genealogy'
+			cardVisible.value = true
+			focusStop(closestIdx)
+		} else {
+			if (showTrajectory.value) {
+				// 检查是否点击了人生轨迹场景
+				for (let si = 0; si < trajectoryStages.value.length; si++) {
+					const stage = trajectoryStages.value[si]
+					if (selectedStageIndex.value !== -1 && selectedStageIndex.value !== si) continue
+					for (const scene of stage.scenes) {
+						const d = Math.hypot(pinX(scene) - screenWorldX, pinY(scene) - screenWorldY)
+						if (d <= hitRadius && d < closestSceneDist) {
+							closestSceneDist = d
+							closestSceneId = scene.id
+						}
+					}
+				}
+			}
+			// 场景针优先，其次才是友人行迹的编号针
+			if (closestSceneId.length === 0 && showFriendJourneys.value) {
+				for (let fi = 0; fi < friendStops.value.length; fi++) {
+					const st = friendStops.value[fi].stop
+					const d = Math.hypot(st.screenX - screenWorldX, st.screenY - screenWorldY)
+					if (d <= hitRadius && d < closestFriendDist) {
+						closestFriendDist = d
+						friendHit = fi
+					}
+				}
+			}
+			if (closestSceneId) {
+				selectScene(closestSceneId)
+			} else if (friendHit >= 0) {
+				selectFriendStop(friendHit)
+			} else if (selectedFriendIdx.value >= 0) {
+				// 点空白处收起行迹浮窗，场景浮窗仍按网页版的黏性保留
+				selectedFriendIdx.value = -1
+			}
+		}
+	}
+	lastTouchDist = 0
+}
+
+// 跳转到李白的朋友圈
+function goToFriends() {
+	uni.navigateTo({
+		url: '/friends/pages/friends'
+	})
+}
+
+// 顶栏「诗词馆 N 首」的 N 只能和诗词馆页头是同一个数：两边都读 poemCatalog().length，
+// 不在这里另写一个常量，也不减掉摘句与存目（那两条是筛选口径，不是入口口径）。
+const poemTotal = computed((): number => poemCatalog().length)
+
+function goToPoems() {
+	uni.navigateTo({
+		url: '/friends/pages/poems'
+	})
+}
+
+// 聚焦到指定站点
+function focusStop(index: number) {
+	if (index < 0 || index >= stops.value.length) return
+	currentIndex.value = index
+	const target = stops.value[index]
+	overviewMode.value = false
+	camera.value.targetX = target.screenX
+	camera.value.targetY = target.screenY
+	camera.value.targetZoom = target.id === 1 ? 1.2 : 1.85
+	waveOffset = 0
+}
+
+function prevStop() {
+	if (currentIndex.value > 0) {
+		focusStop(currentIndex.value - 1)
+	}
+}
+
+function nextStop() {
+	if (currentIndex.value < stops.value.length - 1) {
+		focusStop(currentIndex.value + 1)
+	} else if (isPlaying.value) {
+		togglePlay()
+	}
+}
+
+function selectStop(index: number) {
+	focusStop(index)
+}
+
+function resetOverview() {
+	if (isPlaying.value) togglePlay()
+	currentSceneIdx.value = -1
+	cardMode.value = 'chronicle'
+	cardVisible.value = true
+	applyFitOverview(false)
+}
+
+// PRD: 场景自动播放与导航系统
+const currentSceneIdx = ref<number>(-1)
+const sliderYear = ref<number>(701)
+
+function onYearSliderChange(e: any) {
+	const year = e.detail.value as number
+	sliderYear.value = year
+	const scenes = filteredScenes.value
+	if (scenes.length === 0) return
+	let bestIdx = 0
+	let bestDiff = 9999
+	for (let i = 0; i < scenes.length; i++) {
+		const scYear = parseSceneYear(scenes[i].year)
+		const diff = Math.abs(scYear - year)
+		if (diff < bestDiff) {
+			bestDiff = diff
+			bestIdx = i
+		}
+	}
+	selectSceneByIdx(bestIdx)
+}
+
+function parseSceneYear(yearStr: string): number {
+	const match = yearStr.match(/\d+/)
+	return match ? parseInt(match[0]) : 701
+}
+
+const filteredScenes = computed(() => {
+	const allScenes: any[] = []
+	const stages = trajectoryStages.value
+	if (selectedStageIndex.value >= 0 && selectedStageIndex.value < stages.length) {
+		for (const sc of stages[selectedStageIndex.value].scenes) {
+			allScenes.push(sc)
+		}
+	} else {
+		for (const stage of stages) {
+			for (const sc of stage.scenes) {
+				allScenes.push(sc)
+			}
+		}
+	}
+	return allScenes
+})
+
+function selectSceneByIdx(idx: number) {
+	const scenes = filteredScenes.value
+	if (scenes.length === 0) return
+	const clamped = Math.max(0, Math.min(scenes.length - 1, idx))
+	currentSceneIdx.value = clamped
+	const sc = scenes[clamped]
+	selectedSceneId.value = sc.id
+	sliderYear.value = parseSceneYear(sc.year)
+	overviewMode.value = false
+	camera.value.targetX = sc.screenX
+	camera.value.targetY = sc.screenY
+	camera.value.targetZoom = 2.2
+}
+
+function stepScene(delta: number) {
+	const scenes = filteredScenes.value
+	if (scenes.length === 0) return
+	const len = scenes.length
+	const cur = currentSceneIdx.value
+	const next = cur < 0
+		? (delta >= 0 ? 0 : len - 1)
+		: ((cur + delta) % len + len) % len
+	selectSceneByIdx(next)
+}
+
+function togglePlay() {
+	isPlaying.value = !isPlaying.value
+	if (isPlaying.value) {
+		if (currentSceneIdx.value < 0) {
+			selectSceneByIdx(0)
+		}
+		playTimer = setInterval(() => {
+			const scenes = filteredScenes.value
+			if (currentSceneIdx.value >= scenes.length - 1) {
+				togglePlay()
+			} else {
+				stepScene(1)
+			}
+		}, 4000)
+	} else {
+		if (playTimer) {
+			clearInterval(playTimer)
+			playTimer = null
+		}
+	}
+}
+
+// ── 网页版克隆：点人溯事 · 人物生平纪事列表 ─────────────────────
+const allScenesFlat = computed<any[]>(() => {
+	const arr: any[] = []
+	for (const stage of trajectoryStages.value) {
+		for (const sc of stage.scenes) {
+			arr.push(sc)
+		}
+	}
+	return arr
+})
+
+function shortPlace(locName: string): string {
+	const idx = locName.indexOf('（今')
+	return idx > 0 ? locName.substring(0, idx) : locName
+}
+
+const chronicleRows = computed<any[]>(() => {
+	const flat = allScenesFlat.value
+	const scenes = filteredScenes.value
+	const rows: any[] = []
+	for (let i = 0; i < scenes.length; i++) {
+		const sc = scenes[i]
+		let quote = ''
+		for (const ep of sc.episodes) {
+			if (ep.poems && ep.poems.length > 0 && ep.poems[0].line) {
+				quote = '李白《' + ep.poems[0].title + '》：' + ep.poems[0].line
+				break
+			}
+		}
+		rows.push({
+			id: sc.id,
+			idx: flat.indexOf(sc) + 1,
+			year: sc.year,
+			place: sc.locationName,
+			copy: sc.name + '：' + sc.background,
+			quote: quote,
+			active: selectedSceneId.value === sc.id
+		})
+	}
+	return rows
+})
+
+const departLabel = computed<string>(() => {
+	const scenes = filteredScenes.value
+	let sc: any = null
+	if (currentSceneIdx.value >= 0 && currentSceneIdx.value < scenes.length) {
+		sc = scenes[currentSceneIdx.value]
+	} else if (scenes.length > 0) {
+		sc = scenes[0]
+	}
+	if (!sc) return '出发 · 碎叶城 · 701年'
+	return '出发 · ' + shortPlace(sc.locationName) + ' · ' + sc.year
+})
+
+const stageInfoText = computed<string>(() => {
+	if (selectedStageIndex.value < 0 || selectedStageIndex.value >= trajectoryStages.value.length) {
+		return '全部 29 处史事（701—762）'
+	}
+	const st = trajectoryStages.value[selectedStageIndex.value]
+	return st.name + ' · ' + st.years + ' · ' + st.scenes.length + ' 处史事'
+})
+
+// 投影坐标 1 单位 ≈ 8.1 km（104.9°E→x511.8，103.5°E→x493.4）
+const scaleLabel = computed<string>(() => {
+	const km = 72 / camera.value.zoom * 8.1
+	const ladder = [50, 100, 200, 300, 500, 800, 1200, 2000, 3000]
+	let best = ladder[0]
+	for (const v of ladder) {
+		if (v <= km * 1.6) best = v
+	}
+	return best + ' km'
+})
+
+// ── 网页版克隆：图层开关与全屏舆图 ─────────────────────────────
+function toggleLayersPanel() {
+	showLayers.value = !showLayers.value
+}
+
+// 面板改成盖在顶栏下方的浮层后，必须有个「点外面就收起」的出口，
+// 否则它会一直压在图例/比例尺和阶段控制栏上，看着就像那些按钮失灵
+function closeLayersPanel() {
+	showLayers.value = false
+}
+
+// 顶栏与全屏 dock 上的独立开关：走图层面板同一段逻辑，避免两处状态不一致
+function toggleFriendJourneys() {
+	// 顶栏那条窄地图里 26 个点挤成一小团，开关拨了也像「没反应」，所以入口先把全屏舆图打开
+	const needEnter = !showFriendJourneys.value && !mapActive.value
+	if (needEnter) toggleMapActive()
+	toggleLayer('friendJourneys')
+	showLayers.value = false
+	// toggleMapActive 里的 focusChanganView 会顶掉行迹视野，而 canvas 尺寸要等 watch(mapHeight) 落地，
+	// 所以取景放到下一帧：focusBox 的缩放是按画布像素算的，按小图高度算会偏小
+	if (needEnter) nextTick(() => focusJourneysBox(activeJourneyKey.value))
+}
+
+function toggleLayer(key: string) {
+	if (key === 'labels') {
+		layerOn.value.labels = !layerOn.value.labels
+	} else if (key === 'rivers') {
+		layerOn.value.rivers = !layerOn.value.rivers
+	} else if (key === 'regions') {
+		layerOn.value.regions = !layerOn.value.regions
+	} else if (key === 'daoNames') {
+		layerOn.value.daoNames = !layerOn.value.daoNames
+	} else if (key === 'polity') {
+		layerOn.value.polity = !layerOn.value.polity
+	} else if (key === 'pref') {
+		layerOn.value.pref = !layerOn.value.pref
+	} else if (key === 'legacyStops') {
+		showLegacyStops.value = !showLegacyStops.value
+	} else if (key === 'friendJourneys') {
+		showFriendJourneys.value = !showFriendJourneys.value
+		if (showFriendJourneys.value) {
+			// 26 个站点的经纬度跨度只占全图 1/4，不重新取景就是一团 140 像素的乱线
+			focusJourneysBox(activeJourneyKey.value)
+		} else {
+			selectedFriendIdx.value = -1
+			activeJourneyKey.value = ''
+		}
+	}
+}
+
+function toggleMapActive() {
+	mapActive.value = !mapActive.value
+	if (mapActive.value) {
+		showLayers.value = false
+		// 进入舆图：放大并居中长安，碎叶不落在窗口内
+		focusChanganView(false)
+	} else {
+		nextTick(() => {
+			measureHeader()
+		})
+	}
+}
+
+function openGenealogy(rIdx: number) {
+	selectSceneByIdx(rIdx)
+	cardMode.value = 'genealogy'
+	cardVisible.value = true
+}
+
+function showChronicle() {
+	cardMode.value = 'chronicle'
+	cardVisible.value = true
+}
+
+function closeCard() {
+	cardVisible.value = false
+}
+
+function toggleCardHeight() {
+	cardHeightMode.value = cardHeightMode.value === 'normal' ? 'tall' : 'normal'
+}
+
+onMounted(() => {
+	nextTick(() => {
+		initCanvas()
+		measureHeader()
+		// 首帧居中长安并放大，碎叶不再落在窗口内
+		focusChanganView(true)
+	})
+})
+
+onUnmounted(() => {
+	if (playTimer) clearInterval(playTimer)
+	if (animFrameId) cancelNextFrame(animFrameId)
+})
+</script>
+
+<style>
+/* 微信小程序最底层 page 容器：锁死视口，禁止原生全局滑动，杜绝模拟器撕裂穿透 */
+page {
+	width: 100%;
+	height: 100%;
+	overflow: hidden;
+	background-color: #f3eee4;
+}
+
+/* 页面根容器：严格限定在可见视口高度内 */
+.page-root {
+	display: flex;
+	flex-direction: column;
+	background-color: #f3eee4;
+	overflow: hidden;
+	box-sizing: border-box;
+}
+
+/* 1. 顶部控制栏区 */
+.top-header-area {
+	flex-shrink: 0;
+	position: relative;
+	background: #fffcf6;
+	padding: 6px 10px 8px 10px;
+	border-bottom: 1px solid rgba(140, 50, 36, 0.2);
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+	box-sizing: border-box;
+	z-index: 10;
+}
+
+.brand-bar {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+}
+
+.brand-title {
+	font-size: 18px;
+	font-weight: bold;
+	font-family: serif;
+	color: #8c3224;
+	letter-spacing: 1px;
+}
+
+.brand-tools {
+	display: flex;
+	flex-direction: row;
+	gap: 6px;
+}
+
+.brand-tools-scroll {
+	flex: 1;
+	min-width: 0;
+	height: 24px;
+}
+
+.tool-pill {
+	background: #ffffff;
+	border: 1px solid #dcd1be;
+	border-radius: 12px;
+	padding: 2px 8px;
+}
+
+.tool-pill-active {
+	background: #8c3224;
+	border-color: #8c3224;
+}
+
+.tool-pill-active .tool-text {
+	color: #ffffff;
+}
+
+.tool-text {
+	font-size: 11px;
+	color: #4a3c2c;
+}
+
+/* 行迹路线状态栏与滑块 */
+.route-panel {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	gap: 4px;
+	background: #2c2520 !important;
+	border-bottom: none;
+	padding: 4px 6px;
+}
+
+.route-stops-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	gap: 4px;
+	flex: 1;
+	min-width: 0;
+}
+
+.year-slider-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	padding: 2px 6px;
+	background: #2c2520;
+}
+
+.year-label {
+	font-size: 12px;
+	color: #d4a017;
+	font-weight: bold;
+	width: 36px;
+	text-align: center;
+}
+
+.year-slider {
+	flex: 1;
+	height: 20px;
+}
+
+.stops-scroll {
+	flex: 1;
+	white-space: nowrap;
+	height: 36px;
+	min-width: 0;
+}
+
+.stops-chain {
+	display: inline-flex;
+	flex-direction: row;
+	align-items: center;
+	gap: 4px;
+	padding-right: 4px;
+}
+
+.stop-pill {
+	display: inline-flex;
+	flex-direction: row;
+	align-items: center;
+	background: #ffffff;
+	border: 1px solid #d9cdbd;
+	border-radius: 14px;
+	padding: 2px 8px;
+	gap: 4px;
+}
+
+.stop-pill-active {
+	background: #8c3224;
+	border-color: #8c3224;
+}
+
+.pill-num {
+	font-size: 10px;
+	font-weight: bold;
+	color: #8c3224;
+}
+
+.stop-pill-active .pill-num {
+	color: #ffffff;
+}
+
+.pill-name {
+	font-size: 12px;
+	color: #2c251e;
+}
+
+.stop-pill-active .pill-name {
+	color: #ffffff;
+	font-weight: bold;
+}
+
+.pill-arrow {
+	font-size: 10px;
+	color: #b5a48e;
+}
+
+.step-nav-box {
+	display: flex;
+	flex-direction: row;
+	gap: 4px;
+}
+
+.step-btn {
+	background: #ffffff;
+	border: 1px solid #dcd3c3;
+	border-radius: 12px;
+	padding: 3px 6px;
+	margin: 0;
+	line-height: 1.3;
+}
+
+.step-btn::after {
+	border: none;
+}
+
+.step-btn[disabled] {
+	opacity: 0.35;
+}
+
+.step-btn-text {
+	font-size: 11px;
+	color: #333333;
+}
+
+/* 2. 中间大唐古舆图视口：处于独立中间分区，Canvas 尺寸固定，绝不侵占上下 */
+.map-viewport {
+	flex-shrink: 0;
+	position: relative;
+	background-color: #f3eee4;
+	overflow: hidden;
+}
+
+.tang-canvas {
+	display: block;
+}
+
+/* 友人行迹图例条（叠在画布上，不进文档流） */
+.fj-strip {
+	position: absolute;
+	top: 8px;
+	left: 8px;
+	z-index: 70;
+}
+
+.fj-scroll {
+	width: 100%;
+}
+
+.fj-inner {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+}
+
+.fj-chip {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	flex-shrink: 0;
+	padding: 5px 10px;
+	margin-right: 7px;
+	border: 1px solid #d4c4a8;
+	border-radius: 14px;
+	background-color: rgba(247, 242, 230, 0.92);
+}
+
+.fj-chip-off {
+	border-color: #c9b58c;
+}
+
+.fj-dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 4px;
+	margin-right: 6px;
+}
+
+.fj-chip-text {
+	font-size: 11px;
+	color: #3c3020;
+}
+
+.fj-chip-text-active {
+	font-size: 11px;
+	font-weight: bold;
+	color: #fffaf2;
+}
+
+/* 3. 底部点地溯源卡片区 */
+.bottom-card-area {
+	flex-shrink: 0;
+	background: #fffdf9;
+	border-top: 1.5px solid rgba(140, 50, 36, 0.35);
+	padding: 10px 12px 14px 12px;
+	display: flex;
+	flex-direction: column;
+	box-shadow: 0 -3px 16px rgba(0, 0, 0, 0.1);
+	box-sizing: border-box;
+	z-index: 10;
+}
+
+.card-bar {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+	margin-bottom: 2px;
+}
+
+.person-header {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+	padding: 4px 10px 6px;
+	border-bottom: 1px solid #e8dfd0;
+	margin-bottom: 4px;
+}
+
+.person-info {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	gap: 4px;
+}
+
+.person-title {
+	font-size: 13px;
+	font-weight: bold;
+	color: #8c3224;
+	font-family: serif;
+}
+
+.person-dot {
+	font-size: 10px;
+	color: #b5a48e;
+}
+
+.person-desc {
+	font-size: 11px;
+	color: #6b5a48;
+	font-family: serif;
+}
+
+.depart-btn {
+	background: #c9372c;
+	border-radius: 14px;
+	padding: 4px 14px;
+}
+
+.depart-text {
+	font-size: 12px;
+	font-weight: bold;
+	color: #ffffff;
+	font-family: serif;
+}
+
+.card-label {
+	font-size: 11px;
+	color: #8c531b;
+	font-weight: bold;
+}
+
+.card-controls {
+	display: flex;
+	flex-direction: row;
+	gap: 6px;
+}
+
+.ctrl-btn {
+	background: #f1ebd9;
+	border-radius: 10px;
+	padding: 2px 8px;
+}
+
+.ctrl-text {
+	font-size: 10px;
+	color: #555555;
+}
+
+.place-main-title {
+	display: flex;
+	flex-direction: row;
+	align-items: baseline;
+	margin: 2px 0;
+}
+
+.place-name-ancient {
+	font-size: 19px;
+	font-weight: bold;
+	color: #1a1612;
+}
+
+.place-dot {
+	font-size: 13px;
+	color: #8c7d6b;
+	margin: 0 4px;
+}
+
+.place-name-prov {
+	font-size: 13px;
+	color: #333333;
+}
+
+.place-name-modern {
+	font-size: 13px;
+	color: #555555;
+}
+
+.place-meta-row {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+	margin-bottom: 6px;
+	padding-bottom: 4px;
+	border-bottom: 1px solid #ede3d3;
+}
+
+.place-coords {
+	font-size: 11px;
+	color: #7f7261;
+}
+
+.events-badge {
+	background: #faebd7;
+	border: 1px solid #eed6b6;
+	border-radius: 10px;
+	padding: 1px 7px;
+}
+
+.events-badge-text {
+	font-size: 10px;
+	color: #8c3224;
+	font-weight: bold;
+}
+
+/* 纵向时间轴滚动 */
+.dynasty-scroll {
+	flex: 1;
+	overflow: hidden;
+}
+
+.dynasty-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding-bottom: 6px;
+}
+
+.dynasty-card-item {
+	display: flex;
+	flex-direction: row;
+	background: #faf6ee;
+	border: 1px solid #e7dcce;
+	border-radius: 8px;
+	padding: 8px 10px;
+	gap: 8px;
+}
+
+.item-current-tang {
+	background: #faede9;
+	border: 1.5px solid #d99a91;
+	border-left: 4px solid #8c3224;
+}
+
+.dyn-left-col {
+	width: 24px;
+	display: flex;
+	align-items: flex-start;
+	justify-content: center;
+}
+
+.dyn-title-vert {
+	font-size: 15px;
+	font-weight: bold;
+	font-family: serif;
+	color: #8c3224;
+	line-height: 1.3;
+}
+
+.item-current-tang .dyn-title-vert {
+	color: #8c3224;
+	font-size: 17px;
+}
+
+.dyn-right-col {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+}
+
+.dyn-region-title {
+	font-size: 13px;
+	font-weight: bold;
+	color: #2c251e;
+}
+
+.dyn-summary {
+	font-size: 11px;
+	color: #635748;
+	line-height: 1.4;
+}
+
+.poem-scroll-card {
+	background: #fdfaf3;
+	border-left: 3px solid #8c3224;
+	border-radius: 4px;
+	padding: 5px 8px 5px 12px;
+	margin: 2px 0;
+}
+
+.poem-quote-mark {
+	font-size: 15px;
+	color: #8c3224;
+	font-family: serif;
+}
+
+.poem-text {
+	font-size: 12px;
+	color: #4a3424;
+	line-height: 1.5;
+	font-style: italic;
+}
+
+.event-item {
+	display: flex;
+	flex-direction: row;
+	align-items: flex-start;
+	gap: 4px;
+	margin-top: 2px;
+}
+
+.event-triangle {
+	font-size: 9px;
+	color: #8c3224;
+	margin-top: 1px;
+}
+
+.event-text {
+	font-size: 11px;
+	color: #3d3429;
+	line-height: 1.5;
+}
+
+.libai-desc-box {
+	margin-top: 3px;
+	padding-top: 3px;
+	border-top: 1px dashed #e3c0b9;
+}
+
+.libai-desc-text {
+	font-size: 11px;
+	color: #5d4a3c;
+	line-height: 1.6;
+}
+
+
+/* 人生轨迹横向控制栏按钮 */
+.trajectory-bar-inner {
+  display: flex;
+  flex-direction: row;
+  gap: 3px;
+  padding: 0 1px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.traj-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid #555;
+  border-radius: 10px;
+  background: #3a3530;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.traj-btn-active {
+  background: #c0392b !important;
+  border-color: #c0392b !important;
+}
+
+.traj-btn-text {
+  font-size: 11px;
+  font-weight: bold;
+  color: #ccc;
+  font-family: serif;
+}
+
+.traj-btn-active .traj-btn-text {
+  color: #fff;
+}
+
+.traj-ctrl-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #c0392b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.traj-ctrl-icon {
+  font-size: 11px;
+  color: #fff;
+  font-weight: bold;
+}
+
+/* ── 克隆网页：图层开关面板 ─────────────────────────────── */
+/* 面板挂在顶栏下沿、只压住地图：top:74px 时它会正好盖住图例和五阶段按钮，点阶段就像失灵 */
+.pop-mask {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 60;
+  background-color: rgba(30, 22, 14, 0.26);
+}
+
+.layers-pop {
+  position: absolute;
+  top: 100%;
+  left: 10px;
+  right: 10px;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 10px;
+  background-color: #fffdf7;
+  border: 1px solid rgba(140, 90, 43, 0.3);
+  border-radius: 10px;
+}
+
+.layers-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  height: 24px;
+}
+
+.layers-head-text {
+  font-size: 12px;
+  font-weight: bold;
+  color: #8c3224;
+}
+
+.layers-close {
+  padding: 1px 8px;
+  border: 1px solid #dcd1be;
+  border-radius: 10px;
+  background-color: #ffffff;
+}
+
+.layers-close-text {
+  font-size: 11px;
+  color: #5a4a38;
+}
+
+.layers-scroll {
+  flex: 1;
+  min-height: 0;
+  max-height: 232px;
+}
+
+.layers-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  height: 26px;
+}
+
+.layers-item-text {
+  font-size: 12px;
+  color: #2b2622;
+}
+
+.layers-switch {
+  width: 40px;
+  height: 20px;
+  line-height: 20px;
+  text-align: center;
+  font-size: 11px;
+  color: #ffffff;
+  background-color: #a89a86;
+  border-radius: 10px;
+}
+
+.layers-on {
+  background-color: #4a7c59;
+}
+
+/* ── 克隆网页：图例条与比例尺 ─────────────────────────────── */
+.key-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  height: 24px;
+  margin-top: 5px;
+}
+
+.key-badge {
+  padding: 2px 9px;
+  background-color: rgba(140, 50, 36, 0.1);
+  border: 1px solid rgba(140, 50, 36, 0.3);
+  border-radius: 10px;
+}
+
+.key-badge-text {
+  font-size: 11px;
+  color: #8c3224;
+  font-family: serif;
+}
+
+.key-scale {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.scale-ruler {
+  width: 72px;
+  height: 6px;
+  border-left: 2px solid #6e4f30;
+  border-right: 2px solid #6e4f30;
+  border-bottom: 2px solid #6e4f30;
+}
+
+.scale-label {
+  margin-left: 6px;
+  font-size: 10px;
+  color: #6e4f30;
+}
+
+/* ── 克隆网页：点人溯事 · 人物生平纪事 ─────────────────────── */
+.chronicle-card {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.gen-header {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+
+.gen-heading-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.gen-tag {
+  font-size: 10px;
+  color: #c9372c;
+  letter-spacing: 1px;
+}
+
+.gen-title {
+  margin-top: 2px;
+  font-size: 18px;
+  font-weight: bold;
+  color: #2b2622;
+  font-family: serif;
+}
+
+.gen-header-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.gen-icon-btn {
+  width: 26px;
+  height: 26px;
+  margin-left: 6px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  background-color: #f6efe2;
+  border: 1px solid rgba(140, 90, 43, 0.3);
+  border-radius: 6px;
+}
+
+.gen-icon-text {
+  font-size: 13px;
+  color: #6e4f30;
+}
+
+.gen-sub {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+  flex-shrink: 0;
+}
+
+.gen-sub-text {
+  font-size: 11px;
+  color: #8c6a4a;
+}
+
+.gen-pill {
+  padding: 3px 11px;
+  background-color: #c9372c;
+  border-radius: 12px;
+}
+
+.gen-pill-text {
+  font-size: 11px;
+  color: #ffffff;
+}
+
+.lore-banner {
+  display: flex;
+  flex-direction: column;
+  margin-top: 6px;
+  padding: 6px 9px;
+  background-color: rgba(212, 160, 23, 0.12);
+  border-left: 3px solid #d4a017;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.lore-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.lore-badge {
+  padding: 1px 7px;
+  margin-right: 7px;
+  font-size: 10px;
+  color: #ffffff;
+  background-color: #8b4513;
+  border-radius: 8px;
+}
+
+.lore-range {
+  font-size: 12px;
+  color: #4a3e30;
+  font-family: serif;
+}
+
+.lore-desc {
+  margin-top: 3px;
+  font-size: 10px;
+  color: #8c6a4a;
+}
+
+.gen-scroll {
+  flex: 1;
+  min-height: 0;
+  margin-top: 6px;
+}
+
+.ev-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.ev-row {
+  display: flex;
+  flex-direction: row;
+  padding: 7px 4px;
+  border-bottom: 1px dashed rgba(140, 90, 43, 0.22);
+}
+
+.ev-row-active {
+  background-color: rgba(201, 55, 44, 0.09);
+  border-left: 3px solid #c9372c;
+}
+
+.ev-era-col {
+  width: 74px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  flex-shrink: 0;
+}
+
+.ev-idx-line {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.cr-stop-num {
+  width: 17px;
+  height: 17px;
+  line-height: 17px;
+  text-align: center;
+  font-size: 10px;
+  font-weight: bold;
+  color: #ffffff;
+  background-color: #c9372c;
+  border-radius: 9px;
+}
+
+.ev-year {
+  margin-left: 5px;
+  font-size: 11px;
+  color: #8c3224;
+}
+
+.ev-dyn {
+  margin-top: 3px;
+  margin-left: 2px;
+  font-size: 12px;
+  color: #6e4f30;
+  font-family: serif;
+}
+
+.ev-val-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ev-site-line {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ev-site {
+  flex: 1;
+  font-size: 13px;
+  font-weight: bold;
+  color: #2b2622;
+  font-family: serif;
+}
+
+.ev-place-btn {
+  padding: 2px 8px;
+  margin-left: 6px;
+  background-color: rgba(139, 69, 19, 0.1);
+  border: 1px solid rgba(139, 69, 19, 0.35);
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.ev-place-btn-text {
+  font-size: 10px;
+  color: #8b4513;
+}
+
+.ev-copy {
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 17px;
+  color: #4a3e30;
+}
+
+.ev-quote {
+  margin-top: 4px;
+  padding: 4px 7px;
+  font-size: 11px;
+  line-height: 16px;
+  color: #6b5b95;
+  font-style: italic;
+  background-color: rgba(107, 91, 149, 0.08);
+  border-radius: 4px;
+}
+
+.gen-foot {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 6px;
+  flex-shrink: 0;
+}
+
+.foot-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 5px 12px;
+  background-color: #f6efe2;
+  border: 1px solid rgba(140, 90, 43, 0.3);
+  border-radius: 14px;
+}
+
+.foot-next-btn {
+  background-color: #c9372c;
+  border-color: #c9372c;
+}
+
+.foot-btn-text {
+  font-size: 12px;
+  color: #6e4f30;
+}
+
+.foot-next-text {
+  font-size: 12px;
+  color: #ffffff;
+}
+
+.foot-arrow {
+  margin-left: 5px;
+  font-size: 13px;
+  color: #ffffff;
+}
+
+/* ── 沿革卡返回入口 ─────────────────────────────────────── */
+.genealogy-card {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.gen-back {
+  padding: 3px 10px;
+  margin-right: 8px;
+  background-color: rgba(139, 69, 19, 0.1);
+  border: 1px solid rgba(139, 69, 19, 0.35);
+  border-radius: 11px;
+}
+
+.gen-back-text {
+  font-size: 11px;
+  color: #8b4513;
+}
+
+/* ── 克隆网页：进入地图全屏浮动控件 ─────────────────────────── */
+.tool-pill-enter {
+  background-color: #c9372c;
+  border-color: #c9372c;
+}
+
+.fs-dock {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.fs-btn {
+  padding: 6px 12px;
+  margin-bottom: 6px;
+  background-color: rgba(43, 38, 34, 0.78);
+  border-radius: 15px;
+}
+
+.fs-btn-active {
+  background-color: rgba(140, 50, 36, 0.92);
+}
+
+.fs-btn-text {
+  font-size: 12px;
+  color: #f7f2e7;
+}
+
+.fs-stagebar {
+  position: absolute;
+  bottom: 10px;
+  left: 8px;
+  right: 8px;
+  z-index: 80;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  background-color: rgba(43, 38, 34, 0.72);
+  border-radius: 20px;
+}
+
+.fs-stage-year {
+  flex: 1;
+  text-align: center;
+  font-size: 12px;
+  color: #f7f2e7;
+}
+</style>

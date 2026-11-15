@@ -1,0 +1,930 @@
+<template>
+	<view class="pd-page">
+		<view class="nav-bar">
+			<view class="nav-btn-box" @click="goBack">
+				<text class="nav-back-icon">←</text>
+			</view>
+			<text class="nav-title">{{ navTitle }}</text>
+			<view class="nav-btn-box" @click="goToPoems">
+				<text class="nav-map-icon">⌂</text>
+			</view>
+		</view>
+
+		<!-- 查不到这一首：收藏里存的旧题名、或别处传进来的错串 -->
+		<view class="ghost-box" v-if="row == null">
+			<text class="ghost-title">诗目总表里没有这一条</text>
+			<text class="ghost-note">{{ ghostNote }}</text>
+			<view class="ghost-btn" @click="goToPoems">
+				<text class="ghost-btn-text">回诗词馆看全部 {{ totalRows }} 条</text>
+			</view>
+		</view>
+
+		<scroll-view class="pd-scroll" scroll-y="true" v-if="row != null">
+			<!-- ============ i164 档案卡：0.72:1 · 无底图 · 语义色 ============ -->
+			<view class="card-stage">
+				<view class="poem-card" :style="cardStyle">
+					<!-- 正面：7 项 -->
+					<view class="card-front" v-if="face === 'front'">
+						<view class="cf-top">
+							<text class="cf-no">{{ noShown }}</text>
+							<text class="cf-tier" :style="{ color: tInk, borderColor: tInk }">{{ tLabel }}</text>
+						</view>
+						<text class="cf-title">{{ row.title }}</text>
+						<text class="cf-sub">{{ row.authorShown }} · {{ row.form }} · {{ row.categoryZh }}</text>
+						<view class="cf-rule" :style="{ backgroundColor: row.categoryFigure }"></view>
+						<view class="cf-grid">
+							<view class="cf-cell">
+								<text class="cf-k">年代</text>
+								<text class="cf-v">{{ row.yearShown }}</text>
+								<text class="cf-q">{{ row.yearPrecisionShown }}</text>
+							</view>
+							<view class="cf-cell cf-gap">
+								<text class="cf-k">创作地</text>
+								<text class="cf-v">{{ row.placeShown }}</text>
+							</view>
+							<view class="cf-cell">
+								<text class="cf-k">作者依据</text>
+								<text class="cf-v cf-v-small">{{ authorBasis }}</text>
+							</view>
+							<view class="cf-cell cf-gap">
+								<text class="cf-k">内容状态</text>
+								<text class="cf-v">{{ row.statusShown }}</text>
+							</view>
+							<view class="cf-cell">
+								<text class="cf-k">证据等级</text>
+								<text class="cf-v" :style="{ color: row.evidenceInk }">{{ row.evidenceShown }}</text>
+							</view>
+							<view class="cf-cell cf-gap">
+								<text class="cf-k">收录出处</text>
+								<text class="cf-v">{{ sourceCount }} 处</text>
+							</view>
+						</view>
+						<view class="cf-foot">
+							<view class="cf-cta" :class="{ 'cf-cta-press': pressing }" @touchstart="onPress(true)" @touchend="onPress(false)" @click="flipTo('back')">
+								<text class="cf-cta-text">看档案背面 · 本事与出处 ›</text>
+							</view>
+							<view class="cf-star" @click="toggleStar">
+								<text class="cf-star-icon" :class="{ 'cf-star-on': starState.saved }">{{ starState.saved ? '★' : '☆' }}</text>
+								<text class="cf-star-text">{{ starState.saved ? '已收藏' : '收藏' }}</text>
+							</view>
+						</view>
+					</view>
+
+					<!-- 背面：5 模块 -->
+					<view class="card-back" v-else>
+						<view class="cb-head">
+							<text class="cb-title">{{ row.title }} · 档案背面</text>
+							<view class="cb-close" @click="flipTo('front')">
+								<text class="cb-close-text">⟵ 返回卡牌</text>
+							</view>
+						</view>
+						<scroll-view class="cb-scroll" scroll-y="true">
+							<view class="cb-block">
+								<text class="cb-k">一 · 背景本事</text>
+								<text class="cb-v" v-if="row.background.length > 0">{{ row.background }}</text>
+								<text class="cb-v cb-dim" v-else>本事待补：项目数据里这一条还没有背景记载，不给它编故事。</text>
+							</view>
+							<view class="cb-block">
+								<text class="cb-k">二 · 收录出处（{{ sourceCount }} 处）</text>
+								<view class="src-row" v-for="(sc, xIdx) in row.sources" :key="xIdx">
+									<text class="src-kind" :style="{ color: row.categoryInk }">{{ kindLabel(sc.kind) }}</text>
+									<text class="src-label">{{ sc.label }}</text>
+									<text class="src-line" v-if="sc.line.length > 0">{{ sc.line }}</text>
+									<text class="src-detail" v-if="sc.detail.length > 0">{{ sc.detail }}</text>
+								</view>
+							</view>
+							<view class="cb-block">
+								<text class="cb-k">三 · 关联人物</text>
+								<view class="rel-row" v-if="row.relatedNames.length > 0">
+									<view class="rel-pill" v-for="(nm, yIdx) in row.relatedNames" :key="yIdx" @click="openPersonAt(yIdx)">
+										<text class="rel-name">{{ nm }}</text>
+										<text class="rel-go">›</text>
+									</view>
+								</view>
+								<text class="cb-v cb-dim" v-else>数据里这条没有登记对方人物；只有本集与交往事件带人物字段。</text>
+							</view>
+							<view class="cb-block">
+								<text class="cb-k">四 · 题名异文</text>
+								<text class="cb-v" v-if="row.mergedTitles.length > 0">另见：{{ mergedText }}。两处摘录首句相同，已并成一条。</text>
+								<text class="cb-v cb-dim" v-else>没有需要并条的异名。组诗的分首（如「永王东巡歌十一首」与「其十一」）不并条，各算一条。</text>
+							</view>
+							<view class="cb-block">
+								<text class="cb-k">五 · 校订与证据</text>
+								<text class="cb-v">{{ evidenceText }}</text>
+								<text class="cb-v" v-if="row.why.length > 0">归位理由：{{ row.why }}</text>
+								<text class="cb-v" v-if="row.note.length > 0">校记：{{ row.note }}</text>
+							</view>
+						</scroll-view>
+					</view>
+				</view>
+				<text class="card-note">{{ cardNote }}</text>
+			</view>
+
+			<!-- ============ 逐句阅读（P7：只做逐句，不做朗读）============ -->
+			<view class="read-box" v-if="row.lineCount > 0">
+				<view class="read-head">
+					<text class="read-title">逐句阅读</text>
+					<text class="read-count">全 {{ row.lineCount }} 句</text>
+				</view>
+				<text class="read-tier">{{ row.tierNote }}</text>
+				<view class="line-row" v-for="(lp, pIdx) in pairs" :key="pIdx">
+					<text class="line-no">{{ lp.idx + 1 }}</text>
+					<view class="line-main">
+						<text class="line-zh">{{ lp.text }}</text>
+					</view>
+				</view>
+				<!-- 英译整段读：本集的中英文行数不成比例，按行号硬配会把译文挂错句子 -->
+				<view class="trans-box" v-if="transLines.length > 0">
+					<text class="trans-title">英译（{{ transLines.length }} 行）</text>
+					<text class="trans-note">{{ TRANS_BLOCK_NOTE }}</text>
+					<text class="line-en" v-for="(tl, tIdx) in transLines" :key="tIdx">{{ tl }}</text>
+				</view>
+			</view>
+
+			<!-- 存目：正文一行都没有，页面给缺什么 + 下一步读什么 -->
+			<view class="todo-box" v-else>
+				<text class="todo-title">本文待补</text>
+				<text class="todo-note">{{ row.tierNote }}</text>
+				<view class="todo-row" v-for="(rc, zIdx) in related" :key="zIdx" @click="openPoem(rc.title)">
+					<view class="todo-main">
+						<text class="todo-line1">{{ rc.title }}</text>
+						<text class="todo-line2">{{ rc.authorShown }} · {{ rc.yearShown }} · {{ tierLabelOf(rc.tier) }}</text>
+						<text class="todo-line3">{{ rc.firstLine }}</text>
+					</view>
+					<text class="todo-go">›</text>
+				</view>
+				<text class="todo-foot">{{ relatedFoot }}</text>
+			</view>
+
+			<view class="pd-foot">
+				<text class="pd-foot-text">{{ footText }}</text>
+			</view>
+		</scroll-view>
+	</view>
+</template>
+
+<script setup lang="ts">
+import { ref, computed } from 'vue'
+import {
+	PoemRow, PoemLinePair, poemByTitle, poemCatalog, poemLinePairs, relatedPoems,
+	tierLabel, tierInk, sourceKindLabel, authorFromLabel, TIER_FULL, TIER_TITLE_ONLY, TRANS_BLOCK_NOTE
+} from '../../common/libai_poems'
+import { CARD_SPEC } from '../../common/libai_schema'
+import { resolvePersonKey } from '../../common/libai_relations'
+import { SavedItem, readSaved, toggleSaved, savedEntryState, SavedEntryState, SAVED_KIND_POEM } from '../../common/libai_saved'
+
+const title = ref('')
+const face = ref('front')
+const flipDeg = ref(0)
+const pressing = ref(false)
+const savedItems = ref<SavedItem[]>([])
+
+const allRows = poemCatalog()
+const totalRows = computed((): number => allRows.length)
+
+const row = computed((): PoemRow | null => {
+	if (title.value.length === 0) return null
+	return poemByTitle(title.value)
+})
+
+const navTitle = computed((): string => {
+	const r = row.value
+	return r != null ? r.title : '诗词档案'
+})
+
+const ghostNote = computed((): string => {
+	return '题名为「' + title.value + '」。收藏存的是引用，改名之后旧引用会留在这里并标明查不到，'
+		+ '不会被悄悄删掉——先去诗词馆按新题名找一遍。'
+})
+
+const noShown = computed((): string => {
+	const r = row.value
+	if (r == null) return ''
+	return r.no.length > 0 ? r.no : '编号待补'
+})
+
+const tLabel = computed((): string => {
+	const r = row.value
+	return r != null ? tierLabel(r.tier) : ''
+})
+
+const tInk = computed((): string => {
+	const r = row.value
+	return r != null ? tierInk(r.tier) : '#5D574F'
+})
+
+const authorBasis = computed((): string => {
+	const r = row.value
+	if (r == null) return ''
+	return authorFromLabel(r.authorFrom)
+})
+
+const sourceCount = computed((): number => {
+	const r = row.value
+	return r != null ? r.sources.length : 0
+})
+
+const mergedText = computed((): string => {
+	const r = row.value
+	if (r == null) return ''
+	let s = ''
+	for (let i = 0; i < r.mergedTitles.length; i++) {
+		s = s + (i > 0 ? '、' : '') + '《' + r.mergedTitles[i] + '》'
+	}
+	return s
+})
+
+const evidenceText = computed((): string => {
+	const r = row.value
+	if (r == null) return ''
+	return r.evidenceShown + '：' + r.evidenceNote + '（内容状态：' + r.statusShown + '）'
+})
+
+const pairs = computed((): PoemLinePair[] => {
+	const r = row.value
+	if (r == null) return []
+	return poemLinePairs(r)
+})
+
+const transLines = computed((): string[] => {
+	const r = row.value
+	if (r == null) return []
+	return r.linesEn
+})
+
+const related = computed((): PoemRow[] => {
+	const r = row.value
+	if (r == null) return []
+	return relatedPoems(r, 5)
+})
+
+const relatedFoot = computed((): string => {
+	return '推荐只按总表里已有的两个字段推（同一分类、同一作者），不给没登记过的关联。'
+})
+
+/** 版式说明把 CARD_SPEC 的数字说出来，页面与口径对不上时一眼能看见 */
+const cardNote = computed((): string => {
+	const r = row.value
+	const tier = r != null ? r.tier : TIER_TITLE_ONLY
+	return '版式：i164 档案卡（无底图 · 比例 ' + CARD_SPEC.ratio.toString() + ':1 · 圆角 ' + CARD_SPEC.radius.toString() + 'px'
+		+ ' · 翻卡 ' + CARD_SPEC.flipDuration.toString() + 'ms）。'
+		+ (tier === TIER_FULL ? '正文逐句排列，行距 ' + CARD_SPEC.bodyLineHeight.toString() + '。' : '这里没有整篇正文，卡片不给它编句子。')
+})
+
+const footText = computed((): string => {
+	const r = row.value
+	if (r == null) return ''
+	let s = '本页每一行都来自项目数据：正文取本项目诗词表，摘句取场景纪事，出处取事件表 / 交往 / 档案 / 场景五个字段。'
+	if (r.timeContext.length > 0) {
+		s = s + '出处自带的时间：' + r.timeContext + '，只作旁证，不当系年用。'
+	}
+	if (r.tier !== TIER_FULL) {
+		s = s + '这一条的内容状态是「' + r.statusShown + '」，任何一句都不该被当成定论引用。'
+	}
+	return s
+})
+
+const starState = computed((): SavedEntryState => savedEntryState(SAVED_KIND_POEM, title.value, savedItems.value))
+
+// 翻面：先转到侧面（90°）时换内容，再转回来，避免看到镜像文字
+const cardStyle = computed(() => {
+	return {
+		transform: 'rotateY(' + flipDeg.value + 'deg)',
+		transitionDuration: (CARD_SPEC.flipDuration / 2).toString() + 'ms',
+		transitionTimingFunction: 'ease-in-out'
+	}
+})
+
+let flipTimer: any = null
+
+function flipTo(target: string): void {
+	const half = CARD_SPEC.flipDuration / 2
+	if (face.value === target) return
+	flipDeg.value = 90
+	if (flipTimer) clearTimeout(flipTimer)
+	flipTimer = setTimeout(() => {
+		face.value = target
+		flipDeg.value = -90
+		flipTimer = setTimeout(() => {
+			flipDeg.value = 0
+			flipTimer = null
+		}, half / 5)
+	}, half)
+}
+
+function onPress(down: boolean): void {
+	pressing.value = down
+}
+
+function kindLabel(kind: string): string {
+	return sourceKindLabel(kind)
+}
+
+function tierLabelOf(tier: string): string {
+	return tierLabel(tier)
+}
+
+function toggleStar(): void {
+	if (row.value == null) return
+	const wasSaved = starState.value.saved
+	if (wasSaved) {
+		uni.showModal({
+			title: '取消收藏',
+			content: '不再收藏《' + title.value + '》？',
+			confirmText: '取消收藏',
+			cancelText: '留着',
+			success: (res: UniShowModalResult) => {
+				if (!res.confirm) return
+				doToggle()
+			}
+		})
+		return
+	}
+	doToggle()
+}
+
+function doToggle(): void {
+	const r = toggleSaved(SAVED_KIND_POEM, title.value)
+	savedItems.value = readSaved()
+	uni.showToast({ title: r.ok ? (r.nowSaved ? '已收藏这一条' : '已取消收藏') : r.reason, icon: 'none' })
+}
+
+function openPersonAt(i: number): void {
+	const r = row.value
+	if (r == null) return
+	if (i < 0 || i >= r.relatedKeys.length) return
+	uni.navigateTo({ url: '/friends/pages/person?key=' + resolvePersonKey(r.relatedKeys[i]) })
+}
+
+function openPoem(nextTitle: string): void {
+	uni.redirectTo({ url: '/friends/pages/poem?title=' + encodeURIComponent(nextTitle) })
+}
+
+function goBack(): void {
+	uni.navigateBack()
+}
+
+function goToPoems(): void {
+	uni.redirectTo({ url: '/friends/pages/poems' })
+}
+
+onLoad((query: any) => {
+	const q = query ? query : {}
+	const raw = q.title ? String(q.title) : ''
+	// 微信会把参数里的中文按 URL 编码送进来；解一次，解不动就用原文（decodeURIComponent 对裸串是幂等的）
+	let t = raw
+	if (raw.indexOf('%') >= 0) {
+		try {
+			t = decodeURIComponent(raw)
+		} catch (e) {
+			t = raw
+		}
+	}
+	title.value = t
+	face.value = 'front'
+	flipDeg.value = 0
+})
+
+onShow(() => {
+	savedItems.value = readSaved()
+})
+</script>
+
+<style>
+.pd-page {
+	width: 100%;
+	height: 100%;
+	display: flex;
+	flex-direction: column;
+	background-color: #f6f1e6;
+	overflow: hidden;
+}
+
+.nav-bar {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+	padding: 12px 14px 6px 14px;
+	flex-shrink: 0;
+}
+
+.nav-btn-box {
+	width: 36px;
+	height: 36px;
+	background-color: rgba(255, 255, 255, 0.85);
+	border: 1px solid #d4c4a8;
+	border-radius: 10px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.nav-back-icon {
+	font-size: 19px;
+	color: #2b2622;
+	font-weight: bold;
+}
+
+.nav-map-icon {
+	font-size: 17px;
+	color: #2b2622;
+}
+
+.nav-title {
+	font-size: 17px;
+	font-weight: bold;
+	font-family: serif;
+	color: #2b2622;
+	letter-spacing: 1px;
+}
+
+.ghost-box {
+	padding: 30px 20px;
+	display: flex;
+	flex-direction: column;
+}
+
+.ghost-title {
+	font-size: 17px;
+	font-family: serif;
+	font-weight: bold;
+	color: #2b2622;
+}
+
+.ghost-note {
+	font-size: 13px;
+	color: #6b6560;
+	line-height: 22px;
+	margin-top: 8px;
+}
+
+.ghost-btn {
+	margin-top: 14px;
+	align-self: flex-start;
+	background-color: #2b2622;
+	border-radius: 10px;
+	padding: 9px 15px;
+}
+
+.ghost-btn-text {
+	font-size: 13px;
+	color: #f6f1e6;
+}
+
+.pd-scroll {
+	flex: 1;
+	width: 100%;
+}
+
+.card-stage {
+	padding: 8px 17px 4px 17px;
+	perspective: 900px;
+	flex-shrink: 0;
+}
+
+/* 340 × 480：i164 建议尺寸，比例约 0.72:1 */
+.poem-card {
+	width: 340px;
+	height: 480px;
+	background-color: #fffaf0;
+	border: 1px solid #cbb896;
+	border-radius: 14px;
+	box-shadow: 0 6px 16px rgba(60, 42, 22, 0.14);
+	transition-property: transform;
+	overflow: hidden;
+}
+
+.cf-top {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+}
+
+.cf-no {
+	font-size: 11px;
+	color: #8a7f72;
+	letter-spacing: 1px;
+}
+
+.cf-tier {
+	font-size: 10px;
+	border-width: 1px;
+	border-style: solid;
+	border-radius: 9px;
+	padding: 1px 8px;
+}
+
+.card-front {
+	display: flex;
+	flex-direction: column;
+	padding: 16px 16px 14px 16px;
+	height: 480px;
+}
+
+.cf-title {
+	font-size: 26px;
+	font-family: serif;
+	font-weight: bold;
+	color: #23201c;
+	letter-spacing: 1px;
+	margin-top: 10px;
+	line-height: 34px;
+}
+
+.cf-sub {
+	font-size: 13px;
+	color: #6b6560;
+	margin-top: 6px;
+}
+
+.cf-rule {
+	height: 2px;
+	margin: 12px 0 10px 0;
+}
+
+.cf-grid {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+}
+
+.cf-cell {
+	width: 48%;
+	display: flex;
+	flex-direction: column;
+	margin-bottom: 9px;
+}
+
+.cf-gap {
+	margin-left: 4%;
+}
+
+.cf-k {
+	font-size: 10px;
+	color: #9a9186;
+	letter-spacing: 1px;
+}
+
+.cf-v {
+	font-size: 13px;
+	color: #2f2b26;
+	margin-top: 2px;
+	line-height: 19px;
+}
+
+.cf-v-small {
+	font-size: 11px;
+	color: #6b6560;
+	line-height: 17px;
+}
+
+.cf-foot {
+	margin-top: auto;
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+}
+
+.cf-cta {
+	flex: 1;
+	background-color: #2b2622;
+	border-radius: 10px;
+	padding: 10px 12px;
+}
+
+.cf-cta-press {
+	transform: scale(0.98);
+}
+
+.cf-cta-text {
+	font-size: 13px;
+	color: #f6f1e6;
+	text-align: center;
+}
+
+.cf-star {
+	width: 62px;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	margin-left: 10px;
+}
+
+.cf-star-icon {
+	font-size: 20px;
+	color: #b0a696;
+}
+
+.cf-star-on {
+	color: #b8892b;
+}
+
+.cf-star-text {
+	font-size: 10px;
+	color: #7a7166;
+	margin-top: 2px;
+}
+
+.card-back {
+	display: flex;
+	flex-direction: column;
+	padding: 14px 14px 12px 14px;
+	height: 480px;
+}
+
+.cb-head {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+	padding-bottom: 8px;
+	border-bottom: 1px solid #d4c4a8;
+}
+
+.cb-title {
+	font-size: 13px;
+	font-family: serif;
+	font-weight: bold;
+	color: #2b2622;
+	flex: 1;
+}
+
+.cb-close {
+	padding: 3px 8px;
+	border: 1px solid #d4c4a8;
+	border-radius: 8px;
+}
+
+.cb-close-text {
+	font-size: 11px;
+	color: #6b6560;
+}
+
+.cb-scroll {
+	flex: 1;
+	width: 100%;
+}
+
+.cb-block {
+	padding: 10px 0;
+	border-bottom: 1px solid rgba(212, 196, 168, 0.5);
+	display: flex;
+	flex-direction: column;
+}
+
+.cb-k {
+	font-size: 11px;
+	color: #8a5a2b;
+	letter-spacing: 1px;
+	margin-bottom: 5px;
+}
+
+.cb-v {
+	font-size: 12px;
+	color: #3a352f;
+	line-height: 21px;
+	margin-bottom: 4px;
+}
+
+.cb-dim {
+	color: #8a7f72;
+}
+
+.src-row {
+	display: flex;
+	flex-direction: column;
+	margin-bottom: 8px;
+}
+
+.src-kind {
+	font-size: 10px;
+	letter-spacing: 1px;
+}
+
+.src-label {
+	font-size: 12px;
+	color: #2f2b26;
+	line-height: 19px;
+}
+
+.src-line {
+	font-size: 12px;
+	color: #6b6560;
+	line-height: 20px;
+	font-style: italic;
+}
+
+.src-detail {
+	font-size: 11px;
+	color: #8a7f72;
+	line-height: 18px;
+}
+
+.rel-row {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+}
+
+.rel-pill {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	border: 1px solid #d4c4a8;
+	border-radius: 14px;
+	padding: 4px 10px;
+	margin-right: 7px;
+	margin-bottom: 6px;
+	background-color: rgba(43, 38, 34, 0.03);
+}
+
+.rel-name {
+	font-size: 13px;
+	color: #2b2622;
+	font-family: serif;
+}
+
+.rel-go {
+	font-size: 13px;
+	color: #b0a696;
+	margin-left: 4px;
+}
+
+.card-note {
+	font-size: 11px;
+	color: #8a7f72;
+	line-height: 18px;
+	margin-top: 8px;
+}
+
+.read-box {
+	padding: 12px 17px 6px 17px;
+}
+
+.read-head {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+}
+
+.read-title {
+	font-size: 15px;
+	font-family: serif;
+	font-weight: bold;
+	color: #2b2622;
+}
+
+.read-count {
+	font-size: 11px;
+	color: #8a7a63;
+}
+
+.read-tier {
+	font-size: 11px;
+	color: #8a5a2b;
+	line-height: 18px;
+	margin-top: 4px;
+}
+
+.line-row {
+	display: flex;
+	flex-direction: row;
+	padding: 8px 0;
+	border-bottom: 1px solid rgba(212, 196, 168, 0.4);
+}
+
+.line-no {
+	width: 22px;
+	font-size: 11px;
+	color: #b0a696;
+	line-height: 29px;
+}
+
+.line-main {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+}
+
+.line-zh {
+	font-size: 16px;
+	font-family: serif;
+	color: #2f2b26;
+	/* 16px × 1.8 = 29px：CARD_SPEC.bodyLineHeight 的下限，再小就不符合稿子 */
+	line-height: 29px;
+}
+
+.line-en {
+	font-size: 12px;
+	color: #7a7166;
+	/* 12px × 1.75 = 21px：英译和正文用同一条行距下限 */
+	line-height: 21px;
+}
+
+.trans-box {
+	margin-top: 12px;
+	padding-top: 11px;
+	border-top: 1px dashed #d4c4a8;
+	display: flex;
+	flex-direction: column;
+}
+
+.trans-title {
+	font-size: 13px;
+	font-family: serif;
+	font-weight: bold;
+	color: #2b2622;
+}
+
+.trans-note {
+	font-size: 11px;
+	color: #8a5a2b;
+	line-height: 18px;
+	margin-top: 4px;
+	margin-bottom: 4px;
+}
+
+.todo-box {
+	margin: 12px 17px 0 17px;
+	padding: 14px;
+	background-color: #efe7d7;
+	border: 1px dashed #c3ac86;
+	border-radius: 14px;
+	display: flex;
+	flex-direction: column;
+}
+
+.todo-title {
+	font-size: 15px;
+	font-family: serif;
+	font-weight: bold;
+	color: #2b2622;
+}
+
+.todo-note {
+	font-size: 12px;
+	color: #6b6560;
+	line-height: 20px;
+	margin-top: 5px;
+}
+
+.todo-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	padding: 9px 0;
+	border-bottom: 1px solid rgba(195, 172, 134, 0.5);
+	margin-top: 6px;
+}
+
+.todo-main {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+}
+
+.todo-line1 {
+	font-size: 14px;
+	font-family: serif;
+	color: #2b2622;
+}
+
+.todo-line2 {
+	font-size: 11px;
+	color: #7a7166;
+	margin-top: 2px;
+}
+
+.todo-line3 {
+	font-size: 12px;
+	color: #6b6560;
+	line-height: 21px;
+	margin-top: 3px;
+}
+
+.todo-go {
+	font-size: 18px;
+	color: #b0a696;
+}
+
+.todo-foot {
+	font-size: 11px;
+	color: #8a7f72;
+	line-height: 18px;
+	margin-top: 8px;
+}
+
+.pd-foot {
+	padding: 12px 17px 30px 17px;
+}
+
+.pd-foot-text {
+	font-size: 11px;
+	color: #8a7f72;
+	line-height: 18px;
+}
+</style>

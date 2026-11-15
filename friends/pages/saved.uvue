@@ -1,0 +1,918 @@
+<template>
+	<view class="saved-page">
+		<!-- 顶栏：与朋友圈页 / 人物页同一套自定义导航（左返回、中标题、右舆图） -->
+		<view class="nav-bar">
+			<view class="nav-btn-box" @click="goBack">
+				<text class="nav-back-icon">←</text>
+			</view>
+			<text class="nav-title">我的收藏</text>
+			<view class="nav-btn-box" @click="goToAtlas">
+				<text class="nav-map-icon">◎</text>
+			</view>
+		</view>
+
+		<!-- 分包内二级导航（P8 取舍：不动首页底部导航，导航条落在分包里）：整条横向可滚 + pill 不收缩。
+		     原来四枚 pill 挤在一条 overflow:hidden 的分段条里，最右那枚在 320/360 屏上会被切掉。 -->
+		<scroll-view class="go-scroll" scroll-x="true" show-scrollbar="false">
+			<view class="go-row">
+				<view class="go-pill" @click="goSection('network')">
+					<text class="go-ico">◈</text>
+					<text class="go-text">关系网络</text>
+				</view>
+				<view class="go-pill" @click="goSection('list')">
+					<text class="go-ico">☰</text>
+					<text class="go-text">人物列表</text>
+				</view>
+				<view class="go-pill" @click="goPoems">
+					<text class="go-ico">📜</text>
+					<text class="go-text">大唐诗词馆</text>
+					<text class="go-count">{{ poemTotal }} 首</text>
+				</view>
+				<view class="go-pill go-pill-active">
+					<text class="go-ico go-ico-active">★</text>
+					<text class="go-text go-text-active">我的收藏</text>
+					<text class="go-count go-count-active">{{ totalSaved }} 条</text>
+				</view>
+			</view>
+		</scroll-view>
+
+		<!-- 三类分别渲染：一条列表里混排三类会看不出「收藏了些什么」 -->
+		<view class="kind-box">
+			<view
+				class="kind-chip"
+				v-for="(kd, kIdx) in kindTabs"
+				:key="kIdx"
+				:class="{ 'kind-chip-active': kd.kind === currentKind }"
+				@click="switchKind(kd.kind)"
+			>
+				<text class="kind-chip-text" :class="{ 'kind-chip-text-active': kd.kind === currentKind }">{{ kd.label }} {{ kd.count }}</text>
+			</view>
+		</view>
+
+		<scroll-view class="saved-scroll" scroll-y="true">
+			<!-- 已收藏 -->
+			<view class="saved-list" v-if="resolvedList.length > 0">
+				<view class="saved-row" v-for="(it, rIdx) in resolvedList" :key="rIdx" @click="openItem(it)">
+					<view class="sr-avatar-ring" v-if="it.avatarUrl.length > 0">
+						<image class="sr-avatar" :src="it.avatarUrl" mode="aspectFill" @error="markAvatarFail(it.ref)" />
+					</view>
+					<view class="sr-avatar-ring sr-avatar-ring-fallback" v-else>
+						<text class="sr-avatar-fallback">{{ it.title.substring(0, 1) }}</text>
+					</view>
+
+					<view class="sr-main">
+						<text class="sr-title">{{ it.title }}</text>
+						<text class="sr-meta">{{ itemNoShown(it) }} · {{ it.meta }}</text>
+						<text class="sr-portrait-note" v-if="it.kind === SAVED_KIND_PERSON">{{ portraitNoteShown(it) }}</text>
+						<text class="sr-status" v-if="it.statusLabel.length > 0">{{ it.statusLabel }}</text>
+						<text class="sr-hint" v-if="!it.linkable">{{ unopenableReason(it) }}</text>
+					</view>
+
+					<view class="sr-undo" @click.stop="askUnsave(it)">
+						<text class="sr-undo-icon">★</text>
+						<text class="sr-undo-text">取消</text>
+					</view>
+				</view>
+			</view>
+
+			<!-- 事件类空态：事件没有详情页，所以这里直接把 17 条候选清单摊开供收藏 -->
+			<view class="browse-box" v-if="resolvedList.length === 0 && currentKind === SAVED_KIND_EVENT">
+				<text class="browse-title">还没有收藏事件</text>
+				<text class="browse-note">{{ eventBrowseNote }}</text>
+				<view class="browse-row" v-for="(ev, bIdx) in browseList" :key="bIdx" @click="openEventDetail(ev.ref)">
+					<view class="browse-main">
+						<text class="browse-line1">{{ ev.no }} · {{ ev.title }}</text>
+						<text class="browse-line2">{{ ev.meta }} · {{ ev.statusLabel }}</text>
+					</view>
+					<view class="browse-star" @click.stop="quickSave(ev)">
+						<text class="browse-star-icon">＋</text>
+					</view>
+				</view>
+			</view>
+
+			<!-- 人物 / 诗词空态：给一条能立刻走通的出口 -->
+			<view class="empty-box" v-if="resolvedList.length === 0 && currentKind !== SAVED_KIND_EVENT">
+				<text class="empty-title">还没有收藏{{ currentKindLabel }}</text>
+				<text class="empty-note">{{ emptyNote }}</text>
+				<view class="empty-btn" @click="goEmptyTarget">
+					<text class="empty-btn-text">{{ emptyBtnText }}</text>
+				</view>
+			</view>
+
+			<view class="saved-foot">
+				<text class="saved-foot-text">{{ storageNote }}</text>
+			</view>
+		</scroll-view>
+
+		<!-- 诗词不再在本页内弹层：阶段 1.5 起统一跳 /friends/pages/poem，
+		     那里是全文/摘句/存目三层的唯一阅读口，本页只负责列出收藏 -->
+		<!-- 事件速览：独立事件档案页（7 模块）尚未上线，这一屏只到「速览」为止 -->
+		<view class="modal-mask" v-if="selectedEvent" @click="closeEvent">
+			<view class="modal-panel" @click.stop="noop">
+				<view class="modal-close" @click="closeEvent">
+					<text class="modal-close-icon">✕</text>
+				</view>
+				<scroll-view class="modal-body" scroll-y="true">
+					<view class="ev-header">
+						<text class="ev-title">{{ selectedEvent.eventId }} · {{ selectedEvent.title }}</text>
+						<text class="ev-meta">{{ eventYearText }} · {{ selectedEvent.category }} · {{ eventStatusLabel }}</text>
+					</view>
+
+					<view class="ev-block">
+						<text class="ev-k">一句话概述</text>
+						<text class="ev-v">{{ selectedEvent.oneLine }}</text>
+					</view>
+					<view class="ev-block" v-if="selectedEvent.background.length > 0">
+						<text class="ev-k">背景</text>
+						<text class="ev-v">{{ selectedEvent.background }}</text>
+					</view>
+					<view class="ev-block" v-if="selectedEvent.significance.length > 0">
+						<text class="ev-k">意义</text>
+						<text class="ev-v">{{ selectedEvent.significance }}</text>
+					</view>
+
+					<view class="ev-block" v-if="selectedEvent.persons.length > 0">
+						<text class="ev-k">参与者（{{ selectedEvent.persons.length }}）</text>
+						<view class="ev-person" v-for="(pe, pIdx) in selectedEvent.persons" :key="pIdx">
+							<text class="ev-person-name">{{ eventPersonName(pe.personKey, pe.name) }}</text>
+							<text class="ev-person-role">{{ eventPersonRoleLabel(pe.role) }}</text>
+							<text class="ev-person-why">{{ pe.why }}</text>
+						</view>
+					</view>
+
+					<view class="ev-block" v-if="selectedEvent.places.length > 0">
+						<text class="ev-k">地点（{{ selectedEvent.places.length }}）</text>
+						<view class="ev-place" v-for="(pl, lIdx) in selectedEvent.places" :key="lIdx">
+							<text class="ev-place-line1">{{ pl.tangName }}{{ pl.modern.length > 0 ? '（今' + pl.modern + '）' : '' }} · {{ eventPlaceRelationLabel(pl.relationType) }}</text>
+							<text class="ev-place-line2">定位：{{ eventPlottableText(pl.plottable) }} · {{ timePrecisionLabel(pl.locationPrecision) }}</text>
+							<text class="ev-place-note" v-if="pl.note.length > 0">{{ pl.note }}</text>
+						</view>
+					</view>
+
+					<view class="ev-block">
+						<text class="ev-k">史料</text>
+						<text class="ev-v">{{ eventSourceText }}</text>
+					</view>
+					<view class="ev-block" v-if="selectedEvent.alternativeView.length > 0">
+						<text class="ev-k">不同观点</text>
+						<text class="ev-v">{{ selectedEvent.alternativeView }}</text>
+					</view>
+
+					<view class="ev-caveat">
+						<text class="ev-caveat-text">{{ eventCaveatText }}</text>
+					</view>
+				</scroll-view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+import { ref, computed } from 'vue'
+import {
+	SavedItem, ResolvedSaved,
+	SAVED_KINDS, SAVED_KIND_LABELS, SAVED_KIND_PERSON, SAVED_KIND_POEM, SAVED_KIND_EVENT,
+	readSaved, resolveSavedOfKind, countSaved, eventBrowseList, toggleSaved, SAVED_MAX
+} from '../../common/libai_saved'
+import { authorName, eventYearShown } from '../../common/libai_relations'
+import { eventById, eventPersonRoleLabel, HistoricalEvent } from '../../common/libai_events'
+import { contentStatusLabel, timePrecisionLabel, eventPlaceRelationLabel, portraitShortTag } from '../../common/libai_schema'
+import { poemCatalog } from '../../common/libai_poems'
+
+interface KindTab {
+	kind: string
+	label: string
+	count: number
+}
+
+const items = ref<SavedItem[]>([])
+const currentKind = ref(SAVED_KIND_PERSON)
+
+function reload(): void {
+	items.value = readSaved()
+}
+
+onLoad(() => {
+	reload()
+})
+
+onShow(() => {
+	// 从人物卡 / 诗词详情页里收藏或取消之后回到本页，必须重读：
+	// 只读 onLoad 的那一次，就会看到一份过期收藏列表，星号状态与实物不符
+	reload()
+})
+
+const totalSaved = computed((): number => items.value.length)
+/** 入口 pill 上的诗目数走诗目总表，和诗词馆页首屏同一口径 */
+const poemTotal = computed((): number => poemCatalog().length)
+
+const kindTabs = computed((): KindTab[] => {
+	const out: KindTab[] = []
+	for (let i = 0; i < SAVED_KINDS.length; i++) {
+		out.push({ kind: SAVED_KINDS[i], label: SAVED_KIND_LABELS[i], count: countSaved(items.value, SAVED_KINDS[i]) })
+	}
+	return out
+})
+
+const currentKindLabel = computed((): string => {
+	for (let i = 0; i < SAVED_KINDS.length; i++) {
+		if (SAVED_KINDS[i] === currentKind.value) return SAVED_KIND_LABELS[i]
+	}
+	return ''
+})
+
+const resolvedList = computed((): ResolvedSaved[] => resolveSavedOfKind(currentKind.value, items.value))
+
+const browseList = computed((): ResolvedSaved[] => eventBrowseList())
+
+const eventBrowseNote = computed((): string => {
+	return '事件表 ' + browseList.value.length + ' 条全部处于「考订中」，独立事件档案页还没上线；'
+		+ '这里可以收藏，点开只到「速览」为止——速览之外的一句都不写。'
+})
+
+const emptyNote = computed((): string => {
+	if (currentKind.value === SAVED_KIND_PERSON) {
+		return '在人物典藏卡正面的 ☆ 点一下就收进这里；收藏只存引用，档案改了标题与年份，本页跟着变。'
+	}
+	return '在诗词档案页右上角的 ☆ 点一下就收进这里；收藏只存诗题。存目（只有诗题没收本文）照样能点进去，那页会写明「本文待补」；'
+		+ '只有诗目总表里彻底查不到这一条——比如标题被改过——才标「已失效」。'
+})
+
+const emptyBtnText = computed((): string => {
+	return currentKind.value === SAVED_KIND_PERSON ? '去人物列表挑' : '去诗词馆挑'
+})
+
+const storageNote = computed((): string => {
+	return '口径：收藏存在本机（唯一 key，上限 ' + SAVED_MAX + ' 条），卸载或清缓存即失；'
+		+ '存的是引用，标题、年份、档案号每次进来现算，'
+		+ '查不到实体的条目仍留在列表里并写明「已失效」，不悄悄少一条。当前 ' + totalSaved.value + ' 条。'
+})
+
+function itemNoShown(it: ResolvedSaved): string {
+	return it.no.length > 0 ? it.no : '编号待补'
+}
+
+// 头像加载失败就不再声称「艺术化形象」：给一张没渲染出来的图配艺术化说明是撒谎
+const avatarFailed = ref<string[]>([])
+
+function markAvatarFail(key: string): void {
+	if (avatarFailed.value.indexOf(key) < 0) avatarFailed.value.push(key)
+}
+
+function portraitNoteShown(it: ResolvedSaved): string {
+	const loaded = it.avatarUrl.length > 0 && avatarFailed.value.indexOf(it.ref) < 0
+	return portraitShortTag(loaded)
+}
+
+/** 只在 `!linkable` 的行上渲染：查不到实体就是查不到，不替它编一个「本文待补」 */
+function unopenableReason(it: ResolvedSaved): string {
+	if (it.stale) return '已失效：数据表里查不到这一条，可以取消'
+	return ''
+}
+
+function switchKind(kind: string): void {
+	currentKind.value = kind
+}
+
+function goEmptyTarget(): void {
+	if (currentKind.value === SAVED_KIND_PERSON) {
+		goSection('list')
+		return
+	}
+	goPoems()
+}
+
+// ---------- 分包内二级导航（P8 取舍：不动首页底部导航） ----------
+function goBack(): void {
+	uni.navigateBack()
+}
+
+function goToAtlas(): void {
+	uni.reLaunch({ url: '/pages/index/index' })
+}
+
+function goSection(tab: string): void {
+	uni.navigateTo({ url: '/friends/pages/friends?tab=' + tab })
+}
+
+function goPoems(): void {
+	uni.navigateTo({ url: '/friends/pages/poems' })
+}
+
+// ---------- 点开 ----------
+const selectedEvent = ref<HistoricalEvent | null>(null)
+
+const eventYearText = computed((): string => {
+	const e = selectedEvent.value
+	if (e == null) return ''
+	return eventYearShown(e.startYear, e.startPrecision, e.endYear, e.endPrecision, e.timeDescription)
+})
+
+const eventStatusLabel = computed((): string => {
+	const e = selectedEvent.value
+	return e != null ? contentStatusLabel(e.contentStatus) : ''
+})
+
+const eventSourceText = computed((): string => {
+	const e = selectedEvent.value
+	if (e == null) return ''
+	const src = e.sourceIds.length
+	const claims = e.claimIds.length
+	if (src === 0) return '尚无登记史料出处（资料待补）'
+	if (claims === 0) return '史料 ' + src + ' 种；逐条主张还没登记，本页不替它们下结论'
+	return '史料 ' + src + ' 种 · 已登记主张 ' + claims + ' 条'
+})
+
+const eventCaveatText = computed((): string => {
+	return '这是事件速览，不是事件档案页：设计稿要求的 7 模块纵向结构、逐条主张与史料可信度分层还没做，'
+		+ '所以上面每一段都挂着「考订中」，任何一句都不该被当成定论引用。'
+})
+
+function openItem(it: ResolvedSaved): void {
+	if (it.kind === SAVED_KIND_PERSON) {
+		if (!it.linkable) {
+			uni.showToast({ title: '已失效条目无处可去，先取消收藏', icon: 'none' })
+			return
+		}
+		uni.navigateTo({ url: '/friends/pages/person?key=' + it.ref })
+		return
+	}
+	if (it.kind === SAVED_KIND_POEM) {
+		if (!it.linkable) {
+			uni.showToast({ title: '诗目总表里查不到这一条，先取消收藏', icon: 'none' })
+			return
+		}
+		// 存目/摘句/全文都到诗词档案页读，那里会自己标「本文待补」，本页不替它下结论
+		uni.navigateTo({ url: '/friends/pages/poem?title=' + encodeURIComponent(it.ref) })
+		return
+	}
+	openEventDetail(it.ref)
+}
+
+function openEventDetail(ref: string): void {
+	const e = eventById(ref)
+	if (e == null) {
+		uni.showToast({ title: '事件表里查不到这一条', icon: 'none' })
+		return
+	}
+	selectedEvent.value = e
+}
+
+function closeEvent(): void {
+	selectedEvent.value = null
+}
+
+function noop(): void {}
+
+function eventPersonName(key: string, fallback: string): string {
+	if (key.length === 0) return fallback + '（无档案）'
+	return authorName(key)
+}
+
+function eventPlottableText(plottable: boolean): string {
+	return plottable ? '允许落点' : '不落点'
+}
+
+// ---------- 收藏 / 取消 ----------
+function quickSave(ev: ResolvedSaved): void {
+	applyToggle(ev.kind, ev.ref, ev.title, false)
+}
+
+/**
+ * 取消收藏必须二次确认（不可逆操作先问一句）；新增不弹确认——
+ * 点了星就是想要，多一步只会让人放弃这个功能。
+ */
+function askUnsave(it: ResolvedSaved): void {
+	applyToggle(it.kind, it.ref, it.title, true)
+}
+
+function applyToggle(kind: string, ref: string, title: string, needConfirm: boolean): void {
+	if (!needConfirm) {
+		doToggle(kind, ref, title)
+		return
+	}
+	uni.showModal({
+		title: '取消收藏',
+		content: '不再收藏「' + title + '」？',
+		confirmText: '取消收藏',
+		cancelText: '留着',
+		success: (res: UniShowModalResult) => {
+			if (res.confirm) doToggle(kind, ref, title)
+		}
+	})
+}
+
+/** 集合运算全交给 libai_saved.toggleSaved，本页只负责重读与给可见反馈 */
+function doToggle(kind: string, ref: string, title: string): void {
+	const r = toggleSaved(kind, ref)
+	if (!r.ok) {
+		uni.showToast({ title: r.reason, icon: 'none' })
+		return
+	}
+	reload()
+	if (!r.nowSaved && kind === SAVED_KIND_EVENT && selectedEvent.value != null) {
+		if (selectedEvent.value.eventId === ref) closeEvent()
+	}
+	uni.showToast({ title: r.nowSaved ? '已收藏' : '已取消收藏', icon: 'none' })
+}
+</script>
+
+<style>
+.saved-page {
+	width: 100%;
+	height: 100%;
+	display: flex;
+	flex-direction: column;
+	background-color: #f6f1e6;
+	overflow: hidden;
+}
+
+.nav-bar {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+	padding: 12px 14px 6px 14px;
+	flex-shrink: 0;
+}
+
+.nav-btn-box {
+	width: 36px;
+	height: 36px;
+	background-color: rgba(255, 255, 255, 0.85);
+	border: 1px solid #d4c4a8;
+	border-radius: 10px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.nav-back-icon {
+	font-size: 19px;
+	color: #2b2622;
+	font-weight: bold;
+}
+
+.nav-map-icon {
+	font-size: 17px;
+}
+
+.nav-title {
+	font-size: 18px;
+	font-weight: bold;
+	font-family: serif;
+	color: #2b2622;
+	letter-spacing: 1px;
+}
+
+/* 分包内二级导航：与 friends / person / poems 三页同一套。
+   uni-app x 没有组件层可抽，样式每页各写一份——改一条要改四页。 */
+.go-scroll {
+	width: 100%;
+	height: 44px;
+	flex-shrink: 0;
+}
+
+.go-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	height: 44px;
+	padding: 0 14px;
+}
+
+.go-pill {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	height: 30px;
+	padding: 0 12px;
+	margin-right: 8px;
+	border: 1px solid #d4c4a8;
+	border-radius: 15px;
+	background-color: #fdf8ec;
+	flex-shrink: 0;
+}
+
+.go-pill-active {
+	background-color: #2b2622;
+	border-color: #2b2622;
+}
+
+.go-ico {
+	font-size: 13px;
+	color: #8a5a2b;
+	margin-right: 5px;
+}
+
+.go-ico-active {
+	color: #d8b26a;
+}
+
+.go-text {
+	font-size: 13px;
+	color: #2b2622;
+}
+
+.go-text-active {
+	font-size: 13px;
+	color: #f6f1e6;
+	font-weight: bold;
+}
+
+.go-count {
+	font-size: 11px;
+	color: #8a5a2b;
+	margin-left: 5px;
+}
+
+.go-count-active {
+	color: #d8b26a;
+}
+
+.kind-box {
+	display: flex;
+	flex-direction: row;
+	padding: 0 14px 8px 14px;
+	flex-shrink: 0;
+}
+
+.kind-chip {
+	padding: 6px 14px;
+	border: 1px solid #d4c4a8;
+	border-radius: 14px;
+	margin-right: 8px;
+	background-color: rgba(255, 255, 255, 0.7);
+}
+
+.kind-chip-active {
+	background-color: #8c3224;
+	border: 1px solid #8c3224;
+}
+
+.kind-chip-text {
+	font-size: 12px;
+	color: #6b5a3c;
+}
+
+.kind-chip-text-active {
+	color: #f6f1e6;
+	font-weight: bold;
+}
+
+.saved-scroll {
+	flex: 1;
+	padding: 0 14px;
+	overflow: hidden;
+}
+
+.saved-list {
+	display: flex;
+	flex-direction: column;
+}
+
+.saved-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	padding: 12px 10px;
+	background-color: #fffaf0;
+	border: 1px solid #e4d7bf;
+	border-radius: 12px;
+	margin-bottom: 8px;
+}
+
+.sr-avatar-ring {
+	width: 44px;
+	height: 44px;
+	border-radius: 22px;
+	border: 1px solid #d4c4a8;
+	overflow: hidden;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+}
+
+.sr-avatar-ring-fallback {
+	background-color: #efe3cd;
+}
+
+.sr-avatar {
+	width: 44px;
+	height: 44px;
+}
+
+.sr-avatar-fallback {
+	font-size: 17px;
+	color: #8b7a6e;
+	font-family: serif;
+}
+
+.sr-main {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	margin-left: 10px;
+	margin-right: 8px;
+}
+
+.sr-title {
+	font-size: 15px;
+	color: #2b2622;
+	font-weight: bold;
+	font-family: serif;
+}
+
+.sr-meta {
+	font-size: 11px;
+	color: #6b5a3c;
+	margin-top: 3px;
+	line-height: 16px;
+}
+
+.sr-portrait-note {
+	font-size: 10px;
+	color: #9b9590;
+	margin-top: 3px;
+}
+
+.sr-status {
+	font-size: 10px;
+	color: #8c3224;
+	margin-top: 3px;
+}
+
+.sr-hint {
+	font-size: 10px;
+	color: #9b9590;
+	margin-top: 3px;
+}
+
+.sr-undo {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	padding: 6px 8px;
+	flex-shrink: 0;
+}
+
+.sr-undo-icon {
+	font-size: 15px;
+	color: #8c3224;
+}
+
+.sr-undo-text {
+	font-size: 10px;
+	color: #8b7a6e;
+	margin-top: 1px;
+}
+
+.browse-box {
+	display: flex;
+	flex-direction: column;
+	padding-top: 4px;
+}
+
+.browse-title {
+	font-size: 14px;
+	color: #2b2622;
+	font-weight: bold;
+	font-family: serif;
+	margin-bottom: 4px;
+}
+
+.browse-note {
+	font-size: 11px;
+	color: #6b5a3c;
+	line-height: 17px;
+	margin-bottom: 8px;
+}
+
+.browse-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	padding: 10px;
+	border-bottom: 1px solid #e4d7bf;
+}
+
+.browse-main {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+}
+
+.browse-line1 {
+	font-size: 13px;
+	color: #2b2622;
+}
+
+.browse-line2 {
+	font-size: 10px;
+	color: #8b7a6e;
+	margin-top: 2px;
+}
+
+.browse-star {
+	width: 30px;
+	height: 30px;
+	border-radius: 15px;
+	border: 1px solid #d4c4a8;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+}
+
+.browse-star-icon {
+	font-size: 16px;
+	color: #8c3224;
+}
+
+.empty-box {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	padding: 34px 18px;
+}
+
+.empty-title {
+	font-size: 15px;
+	color: #2b2622;
+	font-weight: bold;
+	font-family: serif;
+}
+
+.empty-note {
+	font-size: 11px;
+	color: #6b5a3c;
+	line-height: 18px;
+	margin-top: 8px;
+	text-align: center;
+}
+
+.empty-btn {
+	margin-top: 14px;
+	padding: 9px 20px;
+	background-color: #8c3224;
+	border-radius: 18px;
+}
+
+.empty-btn-text {
+	font-size: 13px;
+	color: #f6f1e6;
+}
+
+.saved-foot {
+	padding: 10px 2px 22px 2px;
+}
+
+.saved-foot-text {
+	font-size: 10px;
+	color: #8b7a6e;
+	line-height: 16px;
+}
+
+.modal-mask {
+	position: fixed;
+	top: 0;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	background-color: rgba(43, 38, 34, 0.55);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	z-index: 100;
+}
+
+.modal-panel {
+	width: 92%;
+	max-height: 78%;
+	background-color: #fffaf0;
+	border-radius: 16px;
+	overflow: hidden;
+	position: relative;
+}
+
+.modal-close {
+	position: absolute;
+	top: 10px;
+	right: 12px;
+	width: 30px;
+	height: 30px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	z-index: 2;
+}
+
+.modal-close-icon {
+	font-size: 17px;
+	color: #8b7a6e;
+}
+
+.modal-body {
+	max-height: 560px;
+	padding: 18px 16px 22px 16px;
+}
+
+.ev-header {
+	display: flex;
+	flex-direction: column;
+	padding-bottom: 10px;
+	border-bottom: 1px solid #e4d7bf;
+}
+
+.ev-title {
+	font-size: 18px;
+	color: #2b2622;
+	font-weight: bold;
+	font-family: serif;
+}
+
+.ev-meta {
+	font-size: 11px;
+	color: #8c3224;
+	margin-top: 5px;
+}
+
+.ev-block {
+	margin-top: 12px;
+	display: flex;
+	flex-direction: column;
+}
+
+.ev-k {
+	font-size: 11px;
+	color: #8b7a6e;
+	letter-spacing: 1px;
+}
+
+.ev-v {
+	font-size: 13px;
+	color: #3a3226;
+	line-height: 21px;
+	margin-top: 3px;
+}
+
+.ev-person {
+	padding: 7px 0;
+	border-bottom: 1px solid #efe6d5;
+}
+
+.ev-person-name {
+	font-size: 13px;
+	color: #2b2622;
+}
+
+.ev-person-role {
+	font-size: 10px;
+	color: #8c3224;
+	margin-left: 6px;
+}
+
+.ev-person-why {
+	font-size: 11px;
+	color: #6b5a3c;
+	line-height: 17px;
+	margin-top: 2px;
+}
+
+.ev-place {
+	padding: 7px 0;
+	border-bottom: 1px solid #efe6d5;
+}
+
+.ev-place-line1 {
+	font-size: 12px;
+	color: #2b2622;
+}
+
+.ev-place-line2 {
+	font-size: 10px;
+	color: #8b7a6e;
+	margin-top: 2px;
+}
+
+.ev-place-note {
+	font-size: 10px;
+	color: #6b5a3c;
+	line-height: 16px;
+	margin-top: 2px;
+}
+
+.ev-caveat {
+	margin-top: 16px;
+	padding: 10px 12px;
+	background-color: rgba(140, 50, 36, 0.08);
+	border-left: 3px solid #8c3224;
+}
+
+.ev-caveat-text {
+	font-size: 11px;
+	color: #6b4a3c;
+	line-height: 18px;
+}
+</style>

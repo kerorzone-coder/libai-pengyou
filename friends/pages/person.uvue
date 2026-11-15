@@ -1,0 +1,1761 @@
+<template>
+	<view class="person-page">
+		<!-- 顶栏：与朋友圈页同一套自定义导航（左返回、中标题、右舆图） -->
+		<view class="nav-bar">
+			<view class="nav-btn-box" @click="goBack">
+				<text class="nav-back-icon">←</text>
+			</view>
+			<text class="nav-title">人物典藏</text>
+			<view class="nav-btn-box" @click="goToAtlas">
+				<text class="nav-map-icon">◎</text>
+			</view>
+		</view>
+
+		<!-- 分包内二级导航（P8 取舍：不动首页底部 5 tab）：单独一行横向滚，窄屏靠滚动而不是压缩，入口不会被切掉 -->
+		<scroll-view class="go-scroll" scroll-x="true" show-scrollbar="false">
+			<view class="go-row">
+				<view class="go-pill" @click="goPoems">
+					<text class="go-ico">📜</text>
+					<text class="go-text">大唐诗词馆</text>
+					<text class="go-count">{{ poemTotal }} 首</text>
+				</view>
+				<view class="go-pill" @click="goSaved">
+					<text class="go-ico">★</text>
+					<text class="go-text">我的收藏</text>
+					<text class="go-count">{{ savedTotal }} 条</text>
+				</view>
+			</view>
+		</scroll-view>
+
+		<scroll-view class="person-scroll" scroll-y="true" :scroll-into-view="anchorId" scroll-with-animation="true">
+			<view id="sec-card" class="card-wrap" v-if="profile">
+				<!-- 典藏卡：正/背面同一尺寸同一边框，翻面只换内容 -->
+				<view class="dossier-card" :style="flipStyle">
+					<view class="dossier-frame">
+						<!-- 正面：按设计稿的画轴版式做识别，编号与档案字段全部在背面 -->
+						<view class="card-face" v-if="face === 'front'">
+							<!-- 有典藏画：整幅即设计稿，文字已在画里，不再叠一层 app 文字 -->
+							<view class="cs-full" v-if="cardArtUrl.length > 0 && !artFailed">
+								<image class="cs-full-img" :src="cardArtUrl" mode="widthFix" @error="onArtError" />
+								<text class="cs-art-note">{{ portraitNoteText }}</text>
+							</view>
+
+							<!-- 无典藏画：卷轴姓名横幅 → 立轴画位 → 竖排名句 → 「简介」卷轴 -->
+							<view v-else>
+								<view class="cs-banner">
+									<view class="cs-rod"></view>
+									<view class="cs-banner-mid">
+										<text class="cs-name">{{ profile.zh }}</text>
+										<text class="cs-honor" v-if="honorText.length > 0">{{ honorText }}</text>
+									</view>
+									<view class="cs-rod"></view>
+								</view>
+
+								<view class="cs-stage">
+									<view class="cs-stage-rod"></view>
+									<view class="cs-stage-body">
+										<view class="cs-portrait-col">
+											<view class="cs-portrait-ring">
+												<image class="cs-portrait" v-if="!avatarFailed" :src="avatarUrl" mode="aspectFill" @error="onAvatarError" />
+												<text class="cs-portrait-fallback" v-else>{{ profile.zh.substring(0, 1) }}</text>
+											</view>
+											<text class="cs-portrait-note">{{ portraitTagText }}</text>
+										</view>
+										<view class="cs-side" v-if="verseCols.length > 0">
+											<view class="cs-verse">
+												<view class="cs-verse-col" v-for="(col, cIdx) in verseCols" :key="cIdx">
+													<text class="cs-verse-char" v-for="(ch, hIdx) in col" :key="hIdx">{{ ch }}</text>
+												</view>
+											</view>
+										</view>
+										<text class="cs-verse-src" v-if="verseSrc.length > 0">{{ verseSrc }}</text>
+									</view>
+									<view class="cs-stage-rod"></view>
+								</view>
+
+								<view class="cs-intro">
+									<view class="cs-intro-head">
+										<view class="cs-intro-seal"><text class="cs-intro-seal-text">{{ dynastySeal }}</text></view>
+										<text class="cs-intro-title">{{ profile.zh }}简介</text>
+									</view>
+									<text class="cs-intro-text">{{ cardIntro }}</text>
+								</view>
+							</view>
+
+							<view class="cs-save-row">
+								<view class="save-btn" @click="togglePersonSaved">
+									<text class="save-btn-icon">{{ personEntry.saved ? '★' : '☆' }}</text>
+									<text class="save-btn-text">{{ personEntry.label }}</text>
+								</view>
+								<text class="cs-save-note">{{ personSaveNote }}</text>
+							</view>
+
+							<view class="dc-cta" @click="flipTo('back')">
+								<text class="dc-cta-text">查看完整档案 ⟶</text>
+							</view>
+						</view>
+
+						<!-- 背面：档案资料，正面不放的东西都在这 -->
+						<view class="card-face card-face-back" v-else>
+							<view class="dc-tag-row">
+								<view class="dc-seal dc-seal-back">
+									<text class="dc-seal-text">档</text>
+								</view>
+								<view class="dc-tag-mid">
+									<text class="dc-tag-title">人物档案 · 背面</text>
+									<text class="dc-tag-sub">{{ profile.zh }} · {{ circleLabel(profile.circle) }}</text>
+								</view>
+								<view class="dc-no-box">
+									<view class="dc-flip-back" @click="flipTo('front')">
+										<text class="dc-flip-back-text">⟵ 返回卡牌</text>
+									</view>
+								</view>
+							</view>
+
+							<view class="db-block">
+								<text class="db-title">基本信息</text>
+								<view class="dc-line">
+									<text class="dc-k">档案编号</text>
+									<text class="dc-v">{{ archiveNo }} · {{ dynastyTitle }}人物典藏</text>
+								</view>
+								<view class="dc-line">
+									<text class="dc-k">形象说明</text>
+									<text class="dc-v">{{ portraitNoteText }}</text>
+								</view>
+								<view class="dc-line">
+									<text class="dc-k">英文名</text>
+									<text class="dc-v" :class="{ 'dc-v-dim': profile.en.length === 0 }">{{ profile.en.length > 0 ? profile.en : '未标注' }}</text>
+								</view>
+								<view class="dc-line" v-if="aliasText.length > 0">
+									<text class="dc-k">字号别称</text>
+									<text class="dc-v">{{ aliasText }}</text>
+								</view>
+								<view class="dc-line">
+									<text class="dc-k">身份</text>
+									<text class="dc-v">{{ profile.identity }}</text>
+								</view>
+								<view class="dc-cell-row">
+									<view class="dc-cell">
+										<text class="dc-cell-k">生卒</text>
+										<text class="dc-cell-v">{{ spanText(profile.span) }}</text>
+									</view>
+									<view class="dc-cell dc-cell-gap">
+										<text class="dc-cell-k">籍贯</text>
+										<text class="dc-cell-v">{{ nativePlace }}</text>
+									</view>
+								</view>
+							</view>
+
+							<view class="db-block">
+								<text class="db-title">与李白的关系</text>
+								<view class="dc-rel-line">
+									<text class="dc-rel-chip" :style="{ color: relationColor(profile.relation), borderColor: relationColor(profile.relation) }">{{ profile.relation }}</text>
+									<text class="dc-honor" v-if="honorText.length > 0">{{ honorText }}</text>
+								</view>
+								<!-- 赠答诗作：profile.poems 是「与李白互见」的诗题，
+								     孟浩然那一栏其实大半是李白写给他的，所以不能标成「代表作品」 -->
+								<view class="dc-line">
+									<text class="dc-k">赠答诗作</text>
+									<text class="dc-v" :class="{ 'dc-v-dim': worksText.length === 0 }">{{ worksText.length > 0 ? worksText : '与李白赠答之作未见著录' }}</text>
+								</view>
+								<view class="dc-rel-block">
+									<view class="dc-bar-row">
+										<text class="dc-k">亲密度</text>
+										<view class="dc-bar-track">
+											<view class="dc-bar-fill" :style="{ width: profile.intimacy + '%', backgroundColor: relationColor(profile.relation) }"></view>
+										</view>
+										<text class="dc-bar-num">{{ profile.intimacy }}</text>
+									</view>
+									<text class="dc-rel-meta">相见 {{ profile.meetingCount }} 次 · 赠答 {{ profile.poems.length }} 首 · 首遇 {{ firstMeetYear }} · {{ circleLabel(profile.circle) }}</text>
+									<!-- 关系详情走独立页：交往时间线、共同活动地点与史料出处都在那里，
+									     卡片背面只留识别信息，不塞证据链 -->
+									<view class="dc-rel-more" @click="openRelation(profile.key)">
+										<text class="dc-rel-more-text">李白↔{{ profile.zh }} 关系详情 · 交往 {{ relationEventCount }} 事</text>
+										<text class="dc-rel-more-arrow">⟶</text>
+									</view>
+								</view>
+							</view>
+
+							<view class="db-block">
+								<text class="db-title">人生关键词</text>
+								<view class="db-chip-row">
+									<view class="db-chip" v-for="(kw, kIdx) in keywords" :key="kIdx">
+										<text class="db-chip-text">{{ kw }}</text>
+									</view>
+								</view>
+							</view>
+
+							<view class="db-block">
+								<text class="db-title">重要人物关系</text>
+								<view class="db-rel-list">
+									<view class="db-rel-item">
+										<text class="db-rel-name">李白</text>
+										<text class="db-rel-desc">{{ profile.relation }} · {{ circleLabel(profile.circle) }} · 相见 {{ profile.meetingCount }} 次</text>
+									</view>
+									<view class="db-rel-item db-rel-tap" v-for="(pr, prIdx) in peers" :key="prIdx" @click="openPeer(pr.key)">
+										<text class="db-rel-name">{{ pr.zh }}</text>
+										<text class="db-rel-desc">同属{{ circleLabel(pr.circle) }} · 亲密度 {{ pr.intimacy }}</text>
+										<text class="db-rel-arrow">⟶</text>
+									</view>
+								</view>
+							</view>
+
+							<view class="db-block">
+								<text class="db-title">关联探索</text>
+								<view class="db-chip-row">
+									<view class="db-explore" @click="gotoAnchor('sec-story')">
+										<text class="db-explore-text">生平故事</text>
+									</view>
+									<view class="db-explore" v-if="personInteractions.length > 0" @click="gotoAnchor('sec-interaction')">
+										<text class="db-explore-text">关系证据 {{ personInteractions.length }}</text>
+									</view>
+									<view class="db-explore" v-if="personPoems.length > 0" @click="gotoAnchor('sec-poem')">
+										<text class="db-explore-text">赠答诗词 {{ personPoems.length }}</text>
+									</view>
+									<view class="db-explore" v-if="personJourney" @click="gotoAnchor('sec-journey')">
+										<text class="db-explore-text">他的行迹</text>
+									</view>
+								</view>
+							</view>
+						</view>
+					</view>
+				</view>
+			</view>
+
+			<!-- 详情页档案标识：与卡面背面调的是同一个 personArchiveNo()，两处必须一字不差 -->
+			<view class="idbar" v-if="profile">
+				<text class="idbar-no">{{ archiveNo }}</text>
+				<text class="idbar-note">{{ portraitNoteText }}</text>
+			</view>
+
+			<!-- 卡牌下方保留内容：微信的 scroll-into-view 只认 scroll-view 的直接子元素 id，
+			     所以这里不再套 detail-body 容器，锚点 section 全部平铺 -->
+			<view class="detail-section" id="sec-story" v-if="profile && profile.story.length > 0">
+				<text class="section-title">交往故事</text>
+				<view class="section-box"><text class="section-text">{{ profile.story }}</text></view>
+			</view>
+			<view class="detail-section" v-if="profile && profile.anecdote.length > 0">
+				<text class="section-title">传说轶事</text>
+				<view class="section-box"><text class="section-text">{{ profile.anecdote }}</text></view>
+			</view>
+
+			<view class="detail-section" id="sec-interaction" v-if="personInteractions.length > 0">
+				<text class="section-title">历史交集</text>
+				<view class="interaction-list">
+					<view class="interaction-item" v-for="(it, iIdx) in personInteractions" :key="iIdx" @click="jumpToScene(it.sceneId, it.titleZh)">
+						<text class="interaction-year">{{ it.yearShown }}</text>
+						<view class="interaction-body">
+							<text class="interaction-title">{{ it.titleZh }}</text>
+							<text class="interaction-desc">{{ it.descZh }}</text>
+						</view>
+					</view>
+				</view>
+			</view>
+
+			<view class="detail-section" v-if="personScenes.length > 0">
+				<text class="section-title">相关场景</text>
+				<view class="chip-row">
+					<view class="chip" v-for="(s, sIdx) in personScenes" :key="sIdx" @click="jumpToScene(s.id, s.title)">
+						<text class="chip-num">{{ s.num }}</text>
+						<text class="chip-text">{{ s.title }}</text>
+					</view>
+				</view>
+			</view>
+
+			<view class="detail-section" v-if="personPlaces.length > 0">
+				<text class="section-title">相关地点</text>
+				<view class="chip-row">
+					<view class="chip" v-for="(pl, plIdx) in personPlaces" :key="plIdx" @click="jumpToPlace(pl)">
+						<text class="chip-text" :class="{ 'chip-dim': pl.ref == null }">{{ pl.name }}</text>
+					</view>
+				</view>
+			</view>
+
+			<view class="detail-section" id="sec-journey" v-if="personJourney">
+				<text class="section-title">他的行迹</text>
+				<view class="chip-row">
+					<view class="chip" @click="jumpToJourney()">
+						<text class="chip-num">◎</text>
+						<text class="chip-text">{{ personJourney.titleZh }} · {{ personJourney.stops.length }} 站</text>
+					</view>
+				</view>
+			</view>
+
+			<view class="detail-section" id="sec-poem" v-if="personPoems.length > 0">
+				<text class="section-title">相关诗词</text>
+				<view class="poem-list">
+					<view class="poem-item" v-for="(po, pIdx) in personPoems" :key="pIdx" @click="openPoem(po.key)">
+						<text class="poem-title">{{ po.poem.titleZh }}</text>
+						<text class="poem-meta">{{ po.no.length > 0 ? po.no : '编号待补' }} · {{ po.yearShown }}{{ po.poem.place.length > 0 ? ' · ' + po.poem.place : '' }} · {{ authorName(po.poem.author) }}</text>
+					</view>
+				</view>
+			</view>
+
+			<view class="empty-tip" v-if="!profile">
+				<text class="empty-text">未找到该人物档案</text>
+			</view>
+		</scroll-view>
+	</view>
+</template>
+
+<script setup lang="ts">
+import { ref, computed } from 'vue'
+import {
+	FRIEND_PROFILES,
+	FRIEND_CIRCLES,
+	FRIEND_POEMS,
+	FRIEND_PLACE_INDEX,
+	friendAvatarUrl,
+	friendSceneId,
+	FriendProfile,
+	FriendPoem,
+	FriendPlaceRef
+} from '../../common/libai_friends_data'
+import { LIBAI_TRAJECTORY } from '../../common/libai_trajectory_data'
+import { FRIEND_JOURNEYS } from '../../common/libai_friends_journey'
+import { FRIEND_CARD_DATA, friendCardArtUrl } from '../../common/libai_friend_cards'
+import { requestAtlasSceneFocus, requestAtlasPlaceFocus, requestJourneyStopFocus } from '../../common/libai_nav_target'
+import { buildRelationPage, RelationPage, RelationTimelineItem, personArchiveNo, poemMark, authorName } from '../../common/libai_relations'
+import { portraitShortTag, portraitNoteFor } from '../../common/libai_schema'
+import { SavedItem, SavedEntryState, readSaved, toggleSaved, savedEntryState, SAVED_KIND_PERSON } from '../../common/libai_saved'
+import { poemCatalog } from '../../common/libai_poems'
+
+const personKey = ref('')
+const face = ref('front')
+const flipDeg = ref(0)
+const anchorId = ref('')
+const avatarFailed = ref(false)
+const artFailed = ref(false)
+
+const RELATION_COLORS: Record<string, string> = {
+	'知己': '#8c3224',
+	'诗友': '#3f6b4a',
+	'师长': '#8a6d1f',
+	'伯乐': '#a35a1c',
+	'同僚': '#33566f',
+	'道友': '#2c6b63',
+	'亲属': '#8a4a72',
+	'地方友': '#3f6b7a',
+	'仰慕者': '#a33a3a',
+	'帝王': '#7a5a12',
+	'精神偶像': '#6a4a86',
+	'泛交': '#6b6560'
+}
+const RELATION_FALLBACK_COLOR = '#6b6560'
+
+// 网页版 RELATION_COLORS 用的是亮色（#ff6b9d 等），在米黄卡面上对比度不足 4.5:1，
+// 这里换成同色相的深调，保证典藏卡上的关系标签在纸面上读得清
+function relationColor(relation: string): string {
+	const c = RELATION_COLORS[relation]
+	return c ? c : RELATION_FALLBACK_COLOR
+}
+
+const savedItems = ref<SavedItem[]>([])
+
+onLoad((query: any) => {
+	const q = query ? query : {}
+	const k = q.key ? String(q.key) : ''
+	personKey.value = k
+	avatarFailed.value = false
+	artFailed.value = false
+	face.value = 'front'
+	flipDeg.value = 0
+	savedItems.value = readSaved()
+})
+
+// 从收藏页返回时星号要跟着本机的收藏变，所以每次显示都重读一遍
+onShow(() => {
+	savedItems.value = readSaved()
+})
+
+const personEntry = computed((): SavedEntryState => savedEntryState(SAVED_KIND_PERSON, personKey.value, savedItems.value))
+const savedTotal = computed((): number => savedItems.value.length)
+/** 入口 pill 上的数量走诗目总表，和诗词馆页首屏同一口径 */
+const poemTotal = computed((): number => poemCatalog().length)
+
+const personSaveNote = computed((): string => {
+	if (personKey.value.length === 0) return '未指定人物'
+	return personEntry.value.saved ? '在「朋友圈 → 收藏 人物」里找' : '收进「朋友圈 → 收藏」'
+})
+
+/**
+ * 收藏状态的切换全部走 libai_saved.toggleSaved；本页只决定要不要先二次确认。
+ * 取消要确认（不可逆），收藏不确认（点了星就是想要）。
+ */
+function requestToggle(kind: string, ref: string, title: string, wasSaved: boolean): void {
+	if (!wasSaved) {
+		applyToggle(kind, ref)
+		return
+	}
+	uni.showModal({
+		title: '取消收藏',
+		content: '不再收藏「' + title + '」？',
+		confirmText: '取消收藏',
+		cancelText: '留着',
+		success: (res: UniShowModalResult) => {
+			if (res.confirm) applyToggle(kind, ref)
+		}
+	})
+}
+
+function applyToggle(kind: string, ref: string): void {
+	const r = toggleSaved(kind, ref)
+	if (!r.ok) {
+		uni.showToast({ title: r.reason, icon: 'none' })
+		return
+	}
+	savedItems.value = readSaved()
+	uni.showToast({ title: r.nowSaved ? '已收藏' : '已取消收藏', icon: 'none' })
+}
+
+function togglePersonSaved(): void {
+	const p = profile.value
+	if (p == null) {
+		uni.showToast({ title: '此人暂无档案，不建收藏', icon: 'none' })
+		return
+	}
+	requestToggle(SAVED_KIND_PERSON, personKey.value, p.zh, personEntry.value.saved)
+}
+
+const profile = computed<FriendProfile | null>(() => {
+	if (personKey.value.length === 0) return null
+	for (let i = 0; i < FRIEND_PROFILES.length; i++) {
+		if (FRIEND_PROFILES[i].key === personKey.value) return FRIEND_PROFILES[i]
+	}
+	return null
+})
+
+// 档案号只有一个来源：personArchiveNo()（口径见 libai_schema「档案编号口径」）。
+// 卡面背面与详情页显示的是同一个函数的返回值，页面里不再自己补零拼「NO. xxxx」，
+// 否则两处一旦改法不同，「编号一致」这条验收就成了口头话。
+const archiveNo = computed(() => {
+	const no = personArchiveNo(personKey.value)
+	return no.length > 0 ? no : '编号待补'
+})
+
+const avatarUrl = computed(() => {
+	const p = profile.value
+	return p ? friendAvatarUrl(p.key) : ''
+})
+
+// 形象标注：源数据里没有「传世画像 / 现代拟像」这个字段，口径只能取最保守的一条——
+// 这一页此刻真渲染出了图片才敢说「艺术化」；没档案位、图片 404、@error 回落三种都算「无肖像资料」。
+// 短标贴在头像旁，整句进档案区，两处都是看得见的文字节点。
+// 标注只有一个来源：这一页此刻真渲染出了图片才敢说「艺术化」，
+// 没档案位、图片 404、@error 回落，三种都归到「无肖像资料」
+const avatarShown = computed((): boolean => avatarUrl.value.length > 0 && !avatarFailed.value)
+const portraitTagText = computed((): string => portraitShortTag(avatarShown.value))
+const portraitNoteText = computed((): string => portraitNoteFor(avatarShown.value))
+
+function onAvatarError() {
+	avatarFailed.value = true
+}
+
+// 典藏画：包内精选走本地路径，其余人物等云存储开通后走 CDN；
+// 两处都没有时返回空串，正面自动回落到「头像 + 立轴」的合成版式
+const cardArtUrl = computed(() => {
+	const p = profile.value
+	if (!p || artFailed.value) return ''
+	return friendCardArtUrl(p.key)
+})
+
+function onArtError() {
+	artFailed.value = true
+}
+
+// 名句取自设计稿校订表，未校订或校订不通过的人物返回空数组，竖排区整块不渲染，
+// 不用别人的句子凑数（如孟浩然稿上那句其实是苏轼写西湖的）
+const verseLines = computed(() => {
+	const p = profile.value
+	if (!p) return []
+	const e = FRIEND_CARD_DATA[p.key]
+	if (!e) return []
+	const out: string[] = []
+	for (let i = 0; i < e.verse.length; i++) {
+		if (e.verse[i].length > 0) out.push(e.verse[i])
+	}
+	return out
+})
+
+// 竖排：小程序 wxss 的 writing-mode 不可靠，逐字拆列自己排，第一列在最右（与设计稿同序）
+const verseCols = computed(() => {
+	const lines = verseLines.value
+	const out: string[][] = []
+	for (let i = 0; i < lines.length; i++) {
+		const chars: string[] = []
+		for (let j = 0; j < lines[i].length; j++) chars.push(lines[i].charAt(j))
+		out.push(chars)
+	}
+	return out
+})
+
+// 落款：他人题赠的句子必须署真作者，否则卡面上读起来就成了本人写的
+const verseSrc = computed(() => {
+	const p = profile.value
+	if (!p || verseLines.value.length === 0) return ''
+	const e = FRIEND_CARD_DATA[p.key]
+	return e ? e.verseSrc : ''
+})
+
+// 简介优先用设计稿校订过的文案；没有则用既有字段机械拼一句，不另写史实判断
+const cardIntro = computed(() => {
+	const p = profile.value
+	if (!p) return ''
+	const e = FRIEND_CARD_DATA[p.key]
+	if (e && e.intro.length > 0) return e.intro
+	const parts: string[] = []
+	parts.push(p.identity)
+	const alias = aliasSegments(p.courtesyZh)
+	if (alias.length > 0) parts.push(alias.join('，'))
+	if (nativePlace.value.length > 0) parts.push(nativePlace.value + '人')
+	if (p.span.length >= 2) parts.push('生卒 ' + spanText(p.span))
+	return parts.join('，') + '。与李白' + p.relation + '，属' + circleLabel(p.circle) + '，文献所见相见 ' + p.meetingCount + ' 次。'
+})
+
+// 朝代不能写死「唐」：朋友圈里谢朓（南朝齐）、谢安（东晋）、屈原与庄子（战国）
+// 是李白的前辈偶像，按 identity 里的朝代字样取，取不到才回落唐（其余 46 人确为唐代）
+const DYNASTY_TOKENS: string[] = ['南朝齐', '南朝梁', '东晋', '西晋', '战国', '隋', '唐', '秦', '汉', '宋']
+
+function dynastyOf(identity: string): string {
+	for (let i = 0; i < DYNASTY_TOKENS.length; i++) {
+		if (identity.indexOf(DYNASTY_TOKENS[i]) >= 0) return DYNASTY_TOKENS[i]
+	}
+	return '唐'
+}
+
+const dynastySeal = computed(() => {
+	const p = profile.value
+	return p ? dynastyOf(p.identity) : '唐'
+})
+
+const dynastyTitle = computed(() => {
+	const d = dynastySeal.value
+	return d === '唐' ? '唐代' : d
+})
+
+function aliasSegments(courtesy: string): string[] {
+	const segs = courtesy.split(' · ')
+	const out: string[] = []
+	for (let i = 0; i < segs.length; i++) {
+		const s = segs[i]
+		if (s.indexOf('字') === 0 || s.indexOf('号') === 0 || s.indexOf('名') === 0 ||
+			s.indexOf('庙号') === 0 || s.indexOf('谥号') === 0 || s.indexOf('法号') === 0) out.push(s)
+	}
+	return out
+}
+
+const aliasText = computed(() => {
+	const p = profile.value
+	if (!p) return ''
+	return aliasSegments(p.courtesyZh).join(' · ')
+})
+
+// 称号 = 字号段里剩下的那部分（如「诗圣」「七绝圣手」），没有就不显示这一行
+const honorText = computed(() => {
+	const p = profile.value
+	if (!p) return ''
+	const segs = p.courtesyZh.split(' · ')
+	const rest: string[] = []
+	for (let i = 0; i < segs.length; i++) {
+		if (aliasSegments(p.courtesyZh).indexOf(segs[i]) < 0) rest.push(segs[i])
+	}
+	return rest.join(' · ')
+})
+
+const nativePlace = computed(() => {
+	const p = profile.value
+	if (!p) return ''
+	return p.birthplace.split('（')[0]
+})
+
+const worksText = computed(() => {
+	const p = profile.value
+	if (!p || p.poems.length === 0) return ''
+	const head = p.poems.slice(0, 3)
+	let out = ''
+	for (let i = 0; i < head.length; i++) out += '《' + head[i] + '》'
+	if (p.poems.length > 3) out += ' 等 ' + p.poems.length + ' 首'
+	return out
+})
+
+// 关系页数据：卡片背面只留识别信息，证据链交给关系详情页；
+// 「首遇」也从这里取，出口是 yearText()，所以显示的是「约 744 年」而不是裸整数年
+const relPage = computed<RelationPage | null>(() => {
+	const p = profile.value
+	if (!p) return null
+	return buildRelationPage(p.key)
+})
+
+const firstMeetYear = computed(() => {
+	const r = relPage.value
+	if (!r) return '年份未详'
+	return r.firstMeetShown.length > 0 ? r.firstMeetShown : '年份未详'
+})
+
+const relationEventCount = computed(() => {
+	const r = relPage.value
+	return r ? r.stats.interactionShown : 0
+})
+
+// 关键词全部由既有字段机械推出，不另写史料判断
+const keywords = computed(() => {
+	const p = profile.value
+	if (!p) return []
+	const out: string[] = []
+	const mid = p.span.length >= 2 ? Math.round((p.span[0] + p.span[1]) / 2) : 0
+	if (mid > 0) out.push(mid <= 755 ? '盛唐' : (mid <= 835 ? '中唐' : '晚唐'))
+	out.push(circleLabel(p.circle))
+	out.push(p.relation)
+	if (p.identity.indexOf('，') > 0) out.push(p.identity.split('，')[0])
+	else if (p.identity.indexOf('、') > 0) out.push(p.identity.split('、')[0])
+	const bp = nativePlace.value
+	if (bp.length > 0) out.push(bp)
+	if (p.meetingCount >= 3) out.push('相见 ' + p.meetingCount + ' 次')
+	if (p.poems.length >= 2) out.push('赠诗 ' + p.poems.length + ' 首')
+	return out
+})
+
+// 同圈层亲密度最高的三位，作为「一起出现的人」
+const peers = computed(() => {
+	const p = profile.value
+	if (!p) return []
+	const arr: FriendProfile[] = []
+	for (let i = 0; i < FRIEND_PROFILES.length; i++) {
+		const q = FRIEND_PROFILES[i]
+		if (q.key !== p.key && q.circle === p.circle) arr.push(q)
+	}
+	arr.sort((a: FriendProfile, b: FriendProfile) => b.intimacy - a.intimacy)
+	return arr.slice(0, 3)
+})
+
+const sceneIndex: Record<string, { id: string, title: string, num: number }> = {}
+{
+	let n = 0
+	for (let s = 0; s < LIBAI_TRAJECTORY.length; s++) {
+		const scenes = LIBAI_TRAJECTORY[s].scenes
+		for (let i = 0; i < scenes.length; i++) {
+			n++
+			sceneIndex['scene_' + scenes[i].id.replace('scene_', '')] = { id: scenes[i].id, title: scenes[i].name, num: n }
+		}
+	}
+}
+
+const POEM_KEYS: string[] = []
+for (const k of Object.keys(FRIEND_POEMS)) POEM_KEYS.push(k)
+
+function poemsOf(key: string): { key: string, poem: FriendPoem }[] {
+	const out: { key: string, poem: FriendPoem }[] = []
+	for (let i = 0; i < POEM_KEYS.length; i++) {
+		const pk = POEM_KEYS[i]
+		const poem = FRIEND_POEMS[pk]
+		if (poem.persons && poem.persons.indexOf(key) >= 0) out.push({ key: pk, poem: poem })
+	}
+	return out
+}
+
+function spanText(span: number[]): string {
+	if (!span || span.length < 2) return ''
+	return span[0] + '—' + span[1] + '年'
+}
+
+function circleLabel(circle: string): string {
+	const c = FRIEND_CIRCLES[circle]
+	return c ? c.label : circle
+}
+
+// 历史交集直接复用关系页的时间线：同一批事件在两个页面各算一遍年份写法，
+// 就是门禁抓不到的「口径漂移」，所以这里只读 relPage.timeline
+const personInteractions = computed<RelationTimelineItem[]>(() => {
+	const r = relPage.value
+	return r ? r.timeline : []
+})
+
+// 诗词行：本体仍按 persons 匹配（关系页的 poems 行是「与李白互见」的另一批，两者集合不同，
+// 不能互相顶替），但编号与年份写法一律走 poemMark()，与关系页同口径
+const personPoems = computed(() => {
+	const p = profile.value
+	const out: Array<{ key: string, poem: FriendPoem, no: string, yearShown: string }> = []
+	if (!p) return out
+	const rows = poemsOf(p.key)
+	for (let i = 0; i < rows.length; i++) {
+		const m = poemMark(rows[i].key)
+		out.push({ key: rows[i].key, poem: rows[i].poem, no: m.no, yearShown: m.yearShown })
+	}
+	return out
+})
+
+const personScenes = computed(() => {
+	const out: { id: string, title: string, num: number }[] = []
+	const p = profile.value
+	if (!p || !p.crossRefs || !p.crossRefs.scenes) return out
+	for (let i = 0; i < p.crossRefs.scenes.length; i++) {
+		const id = friendSceneId(p.crossRefs.scenes[i])
+		const rec = sceneIndex[id]
+		if (rec) out.push(rec)
+	}
+	return out
+})
+
+const personPlaces = computed(() => {
+	const out: { name: string, ref: FriendPlaceRef | null }[] = []
+	const p = profile.value
+	if (!p || !p.crossRefs || !p.crossRefs.places) return out
+	for (let i = 0; i < p.crossRefs.places.length; i++) {
+		const name = p.crossRefs.places[i]
+		const bare = name.replace('（.*', '')
+		out.push({ name: name, ref: FRIEND_PLACE_INDEX[bare] ? FRIEND_PLACE_INDEX[bare] : null })
+	}
+	return out
+})
+
+const personJourney = computed<any>(() => {
+	const p = profile.value
+	if (!p) return null
+	for (let i = 0; i < FRIEND_JOURNEYS.length; i++) {
+		if (FRIEND_JOURNEYS[i].key === p.key) return FRIEND_JOURNEYS[i]
+	}
+	return null
+})
+
+// 翻面：先转到侧面（90°）时换内容，再转回来，避免看到镜像文字
+const flipStyle = computed(() => {
+	return {
+		transform: 'rotateY(' + flipDeg.value + 'deg)',
+		transitionDuration: flipDeg.value === 0 ? '170ms' : '150ms',
+		transitionTimingFunction: 'ease-in-out'
+	}
+})
+let flipTimer: any = null
+
+function flipTo(target: string) {
+	if (face.value === target) return
+	flipDeg.value = 90
+	if (flipTimer) clearTimeout(flipTimer)
+	flipTimer = setTimeout(() => {
+		face.value = target
+		flipDeg.value = -90
+		flipTimer = setTimeout(() => {
+			flipDeg.value = 0
+			flipTimer = null
+		}, 20)
+	}, 170)
+}
+
+function gotoAnchor(id: string) {
+	if (face.value === 'back') flipTo('front')
+	anchorId.value = ''
+	setTimeout(() => {
+		anchorId.value = id
+	}, 30)
+}
+
+function openPeer(key: string) {
+	uni.redirectTo({ url: '/friends/pages/person?key=' + key })
+}
+
+function openRelation(key: string) {
+	uni.navigateTo({ url: '/friends/pages/relation?key=' + key })
+}
+
+function openPoem(key: string) {
+	if (key.length === 0) return
+	uni.navigateTo({ url: '/friends/pages/poem?title=' + encodeURIComponent(key) })
+}
+
+function goPoems() {
+	uni.navigateTo({ url: '/friends/pages/poems' })
+}
+
+function goSaved() {
+	uni.navigateTo({ url: '/friends/pages/saved' })
+}
+
+function jumpToScene(sceneId: string, label: string) {
+	if (sceneId.length === 0) return
+	requestAtlasSceneFocus(sceneId, label)
+	goAtlas()
+}
+
+function jumpToPlace(pl: { name: string, ref: FriendPlaceRef | null }) {
+	if (!pl.ref) return
+	requestAtlasPlaceFocus(pl.ref.x, pl.ref.y, pl.name)
+	goAtlas()
+}
+
+function jumpToJourney() {
+	const p = profile.value
+	if (!p) return
+	requestJourneyStopFocus(p.key, -1, p.zh)
+	goAtlas()
+}
+
+// 页面栈可能是 舆图→朋友圈→本页，只退一层会停在朋友圈，
+// 所以按栈深退到舆图；栈里本来就没有舆图（分享直达等）则直接重定向
+function goAtlas() {
+	const depth = getCurrentPages().length
+	uni.navigateBack({
+		delta: depth >= 3 ? 2 : 1,
+		fail: () => {
+			uni.redirectTo({ url: '/pages/index/index' })
+		}
+	})
+}
+
+function goToAtlas() {
+	goAtlas()
+}
+
+function goBack() {
+	uni.navigateBack({
+		fail: () => {
+			uni.redirectTo({ url: '/friends/pages/friends' })
+		}
+	})
+}
+</script>
+
+<style>
+page {
+	width: 100%;
+	height: 100%;
+	background-color: #f2eadb;
+	overflow: hidden;
+}
+
+.person-page {
+	width: 100%;
+	height: 100%;
+	display: flex;
+	flex-direction: column;
+	background-color: #f2eadb;
+	overflow: hidden;
+}
+
+.nav-bar {
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	align-items: center;
+	padding: 12px 14px 8px 14px;
+	flex-shrink: 0;
+}
+
+.nav-btn-box {
+	width: 40px;
+	height: 40px;
+	background-color: rgba(255, 255, 255, 0.85);
+	border: 1px solid #d4c4a8;
+	border-radius: 10px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.nav-back-icon {
+	font-size: 19px;
+	color: #2b2622;
+	font-weight: bold;
+}
+
+.nav-map-icon {
+	font-size: 17px;
+	color: #8c3224;
+}
+
+.nav-title {
+	font-size: 18px;
+	font-weight: bold;
+	font-family: serif;
+	color: #2b2622;
+	letter-spacing: 2px;
+}
+
+.person-scroll {
+	flex: 1;
+	min-height: 0;
+}
+
+.card-wrap {
+	padding: 4px 14px 0 14px;
+	perspective: 900px;
+}
+
+/* ── 典藏卡：统一尺寸与边框 ───────────────────────────── */
+.dossier-card {
+	width: 100%;
+	background-color: #faf4e4;
+	border: 2px solid #b99a5f;
+	border-radius: 14px;
+	box-shadow: 0 6px 16px rgba(60, 42, 22, 0.18);
+	transition-property: transform;
+}
+
+.dossier-frame {
+	border: 1px solid rgba(185, 154, 95, 0.45);
+	border-radius: 11px;
+	margin: 4px;
+	padding: 12px 12px 14px 12px;
+}
+
+.card-face {
+	display: flex;
+	flex-direction: column;
+}
+
+.card-face-back {
+	background-color: #f6efdd;
+}
+
+/* ── 正面：画轴版式（对齐设计稿） ─────────────────────── */
+.cs-full {
+	width: 100%;
+	border-radius: 8px;
+	overflow: hidden;
+	border: 1px solid rgba(185, 154, 95, 0.5);
+}
+
+.cs-full-img {
+	width: 100%;
+}
+
+.cs-banner {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	margin-bottom: 12px;
+}
+
+.cs-rod {
+	width: 9px;
+	height: 46px;
+	border-radius: 5px;
+	background-color: #7d5a34;
+	flex-shrink: 0;
+}
+
+.cs-banner-mid {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	padding: 6px 8px 6px 8px;
+	margin: 0 6px 0 6px;
+	background-image: linear-gradient(180deg, #fdf8ec 0%, #efe2c4 100%);
+	border-top: 1px solid rgba(125, 90, 52, 0.5);
+	border-bottom: 1px solid rgba(125, 90, 52, 0.5);
+}
+
+.cs-name {
+	font-size: 25px;
+	font-weight: bold;
+	font-family: serif;
+	color: #2b2622;
+	letter-spacing: 5px;
+}
+
+.cs-honor {
+	font-size: 12px;
+	color: #8c3224;
+	margin-top: 2px;
+}
+
+.cs-stage {
+	display: flex;
+	flex-direction: column;
+	margin-bottom: 12px;
+}
+
+.cs-stage-rod {
+	height: 8px;
+	border-radius: 4px;
+	background-color: #7d5a34;
+}
+
+.cs-stage-body {
+	position: relative;
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: center;
+	min-height: 288px;
+	padding: 16px 14px 16px 14px;
+	background-image: linear-gradient(180deg, #f7f0dd 0%, #e9dcbe 100%);
+	border-left: 1px solid rgba(125, 90, 52, 0.35);
+	border-right: 1px solid rgba(125, 90, 52, 0.35);
+	overflow: hidden;
+}
+
+.cs-portrait-ring {
+	width: 176px;
+	height: 176px;
+	border-radius: 88px;
+	border: 3px solid #c9a227;
+	background-color: #d8c9a6;
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+	flex-shrink: 0;
+}
+
+.cs-portrait {
+	width: 170px;
+	height: 170px;
+	border-radius: 85px;
+}
+
+.cs-portrait-fallback {
+	font-size: 62px;
+	font-family: serif;
+	color: #6b5a3c;
+}
+
+/* 头像旁的短标 + 典藏画下的整句：必须是文字节点，不写在 CSS content 里 */
+.cs-portrait-col {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+}
+
+.cs-portrait-note {
+	margin-top: 6px;
+	font-size: 11px;
+	color: #6b5a3c;
+	letter-spacing: 1px;
+}
+
+.cs-art-note {
+	padding: 6px 10px 8px 10px;
+	font-size: 11px;
+	color: #6b5a3c;
+	background-color: rgba(250, 246, 236, 0.86);
+}
+
+.idbar {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: space-between;
+	margin: 10px 12px 0 12px;
+	padding: 8px 10px;
+	background-color: #faf6ec;
+	border: 1px solid #d4c4a8;
+	border-radius: 6px;
+}
+
+.idbar-no {
+	font-size: 12px;
+	font-family: monospace;
+	color: #8c3224;
+	letter-spacing: 1px;
+	flex-shrink: 0;
+}
+
+.idbar-note {
+	font-size: 11px;
+	color: #6b5a3c;
+	margin-left: 8px;
+	flex: 1;
+}
+
+.cs-side {
+	position: absolute;
+	right: 14px;
+	top: 14px;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+}
+
+.cs-verse {
+	display: flex;
+	flex-direction: row-reverse;
+}
+
+.cs-verse-col {
+	display: flex;
+	flex-direction: column;
+	margin-left: 7px;
+}
+
+.cs-verse-char {
+	font-size: 15px;
+	font-family: serif;
+	color: #3a2f26;
+	line-height: 21px;
+}
+
+/* 落款放右下角，避开竖排句与肖像；设计稿这里是一枚闲章，我们改成可核对的出处 */
+.cs-verse-src {
+	position: absolute;
+	right: 14px;
+	bottom: 10px;
+	width: 130px;
+	font-size: 11px;
+	line-height: 16px;
+	color: #6b5a3c;
+	text-align: right;
+}
+
+.cs-intro {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	padding: 10px 12px 12px 12px;
+	margin-bottom: 12px;
+	background-color: rgba(255, 252, 240, 0.9);
+	border: 1px solid rgba(185, 154, 95, 0.55);
+	border-radius: 8px;
+}
+
+.cs-intro-head {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	margin-bottom: 7px;
+}
+
+.cs-intro-seal {
+	width: 20px;
+	height: 20px;
+	border-radius: 4px;
+	background-color: #8c3224;
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: center;
+	margin-right: 7px;
+	flex-shrink: 0;
+}
+
+.cs-intro-seal-text {
+	font-size: 12px;
+	font-family: serif;
+	color: #fdf8ec;
+}
+
+.cs-intro-title {
+	font-size: 15px;
+	font-weight: bold;
+	font-family: serif;
+	color: #2b2622;
+	letter-spacing: 2px;
+}
+
+.cs-intro-text {
+	font-size: 13px;
+	line-height: 22px;
+	font-family: serif;
+	color: #463c33;
+	text-align: center;
+}
+
+/* 卡面收藏行：放在「查看完整档案」之上，翻到背面也不会丢 */
+.cs-save-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: center;
+	margin-top: 12px;
+}
+
+.cs-save-note {
+	font-size: 11px;
+	color: #8b7a6e;
+	margin-left: 10px;
+}
+
+/* 收藏按钮：朋友圈 / 人物卡 / 收藏页三个页面同一套尺寸与配色；
+   uni-app x 没有组件层可抽，样式在每个 .uvue 里各写一份——改一条要改三个文件 */
+.save-btn {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	align-self: flex-start;
+	margin-top: 8px;
+	padding: 6px 12px;
+	border: 1px solid #d4c4a8;
+	border-radius: 15px;
+	background-color: rgba(255, 255, 255, 0.75);
+}
+
+.save-btn-icon {
+	font-size: 13px;
+	color: #8c3224;
+	margin-right: 5px;
+}
+
+.save-btn-text {
+	font-size: 12px;
+	color: #6b5a3c;
+}
+
+/* ① 编号 / 朝代 */
+.dc-tag-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	padding-bottom: 10px;
+	border-bottom: 1px dashed rgba(155, 122, 62, 0.5);
+	margin-bottom: 12px;
+}
+
+.dc-seal {
+	min-width: 34px;
+	height: 34px;
+	padding: 0 6px;
+	border-radius: 6px;
+	background-color: #8c3224;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+}
+
+.dc-seal-back {
+	background-color: #5d4a26;
+}
+
+.dc-seal-text {
+	font-size: 15px;
+	font-family: serif;
+	font-weight: bold;
+	color: #fbf4e2;
+	letter-spacing: 1px;
+}
+
+.dc-tag-mid {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	margin-left: 9px;
+}
+
+.dc-tag-title {
+	font-size: 14px;
+	font-family: serif;
+	font-weight: bold;
+	color: #4a3a22;
+	letter-spacing: 1px;
+}
+
+.dc-tag-sub {
+	font-size: 11px;
+	color: #8b7a6e;
+	margin-top: 2px;
+}
+
+.dc-no-box {
+	flex-shrink: 0;
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+}
+
+.dc-flip-back {
+	padding: 8px 10px;
+}
+
+.dc-flip-back-text {
+	font-size: 12px;
+	color: #4a3a22;
+	font-weight: bold;
+}
+
+.dc-rel-line {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	margin-top: 7px;
+	flex-wrap: wrap;
+}
+
+.dc-rel-chip {
+	font-size: 12px;
+	font-weight: bold;
+	border: 1px solid #8c3224;
+	border-radius: 4px;
+	padding: 2px 8px;
+	margin-right: 7px;
+}
+
+.dc-honor {
+	font-size: 12px;
+	font-family: serif;
+	color: #7a5a12;
+}
+
+/* ③–⑥ 字段行 */
+.dc-line {
+	display: flex;
+	flex-direction: row;
+	align-items: flex-start;
+	margin-bottom: 8px;
+}
+
+.dc-k {
+	font-size: 11px;
+	color: #8b7a6e;
+	width: 58px;
+	flex-shrink: 0;
+	line-height: 18px;
+}
+
+.dc-v {
+	flex: 1;
+	font-size: 13px;
+	color: #3a322a;
+	line-height: 18px;
+}
+
+.dc-v-dim {
+	color: #a19a92;
+}
+
+.dc-cell-row {
+	display: flex;
+	flex-direction: row;
+	margin-bottom: 8px;
+}
+
+.dc-cell {
+	flex: 1;
+	background-color: rgba(255, 255, 255, 0.7);
+	border: 1px solid rgba(185, 154, 95, 0.35);
+	border-radius: 8px;
+	padding: 7px 9px;
+	display: flex;
+	flex-direction: column;
+}
+
+.dc-cell-gap {
+	margin-left: 8px;
+}
+
+.dc-cell-k {
+	font-size: 11px;
+	color: #8b7a6e;
+}
+
+.dc-cell-v {
+	font-size: 13px;
+	color: #3a322a;
+	margin-top: 3px;
+}
+
+/* ⑦ 关系强度 */
+.dc-rel-block {
+	margin-top: 10px;
+	padding-top: 10px;
+	border-top: 1px dashed rgba(155, 122, 62, 0.5);
+}
+
+.dc-bar-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+}
+
+.dc-bar-track {
+	flex: 1;
+	height: 7px;
+	border-radius: 4px;
+	background-color: rgba(43, 38, 34, 0.12);
+	overflow: hidden;
+	margin-left: 6px;
+}
+
+.dc-bar-fill {
+	height: 7px;
+	border-radius: 4px;
+}
+
+.dc-bar-num {
+	font-size: 13px;
+	font-weight: bold;
+	color: #4a3a22;
+	margin-left: 7px;
+	width: 26px;
+	text-align: right;
+}
+
+.dc-rel-meta {
+	font-size: 11px;
+	color: #8b7a6e;
+	margin-top: 6px;
+}
+
+/* 关系详情入口：证据链不在卡上，点了才进页 */
+.dc-rel-more {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: space-between;
+	margin-top: 8px;
+	background-color: #f6ecea;
+	border: 1px solid #e2c4bd;
+	border-radius: 9px;
+	padding: 8px 10px;
+}
+
+.dc-rel-more-text {
+	font-size: 11px;
+	color: #8c3224;
+	flex: 1;
+}
+
+.dc-rel-more-arrow {
+	font-size: 12px;
+	color: #8c3224;
+}
+
+/* ⑧ 查看完整档案 */
+.dc-cta {
+	height: 44px;
+	margin-top: 12px;
+	border-radius: 10px;
+	background-color: #8c3224;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.dc-cta-text {
+	font-size: 14px;
+	font-weight: bold;
+	color: #fbf4e2;
+	letter-spacing: 1px;
+}
+
+/* 背面区块 */
+.db-block {
+	display: flex;
+	flex-direction: column;
+	margin-bottom: 12px;
+}
+
+.db-title {
+	font-size: 12px;
+	font-weight: bold;
+	font-family: serif;
+	color: #8c3224;
+	letter-spacing: 1px;
+	margin-bottom: 6px;
+}
+
+.db-chip-row {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+}
+
+.db-chip {
+	background-color: rgba(201, 162, 39, 0.14);
+	border: 1px solid rgba(185, 154, 95, 0.5);
+	border-radius: 12px;
+	padding: 5px 10px;
+	margin: 0 6px 6px 0;
+}
+
+.db-chip-text {
+	font-size: 12px;
+	color: #4a3a22;
+}
+
+.db-explore {
+	background-color: #ffffff;
+	border: 1px solid #c9a227;
+	border-radius: 12px;
+	padding: 7px 12px;
+	margin: 0 6px 6px 0;
+}
+
+.db-explore-text {
+	font-size: 12px;
+	font-weight: bold;
+	color: #8c3224;
+}
+
+.db-rel-list {
+	display: flex;
+	flex-direction: column;
+}
+
+.db-rel-item {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	padding: 7px 0;
+	border-bottom: 1px solid rgba(43, 38, 34, 0.07);
+}
+
+/* 可跳转的同圈友人：底色与内边距做出「这是一行链接」的区分 */
+.db-rel-tap {
+	background-color: rgba(255, 255, 255, 0.62);
+	border-radius: 6px;
+	padding-left: 7px;
+	padding-right: 7px;
+}
+
+.db-rel-name {
+	font-size: 14px;
+	font-weight: bold;
+	font-family: serif;
+	color: #2b2622;
+	width: 62px;
+	flex-shrink: 0;
+}
+
+.db-rel-desc {
+	flex: 1;
+	font-size: 12px;
+	color: #6b6560;
+}
+
+.db-rel-arrow {
+	font-size: 12px;
+	color: #a67c52;
+}
+
+/* ── 卡牌下方保留内容 ───────────────────────────────── */
+.detail-section {
+	display: flex;
+	flex-direction: column;
+	margin: 0 14px 16px 14px;
+}
+
+.section-title {
+	font-size: 14px;
+	font-weight: bold;
+	font-family: serif;
+	color: #8c3224;
+	letter-spacing: 1px;
+	margin-bottom: 8px;
+}
+
+.section-box {
+	display: flex;
+	flex-direction: column;
+	background-color: #ffffff;
+	border: 1px solid #d4c4a8;
+	border-radius: 12px;
+	padding: 12px 13px;
+}
+
+.section-text {
+	font-size: 13px;
+	color: #3a322a;
+	line-height: 23px;
+}
+
+.interaction-list {
+	display: flex;
+	flex-direction: column;
+}
+
+.interaction-item {
+	display: flex;
+	flex-direction: row;
+	align-items: flex-start;
+	background-color: #ffffff;
+	border: 1px solid #d4c4a8;
+	border-radius: 12px;
+	padding: 11px 12px;
+	margin-bottom: 8px;
+}
+
+.interaction-year {
+	font-size: 12px;
+	font-weight: bold;
+	color: #8c3224;
+	width: 46px;
+	flex-shrink: 0;
+}
+
+.interaction-body {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	margin-left: 6px;
+}
+
+.interaction-title {
+	font-size: 13px;
+	font-weight: bold;
+	color: #2b2622;
+}
+
+.interaction-desc {
+	font-size: 12px;
+	color: #6b6560;
+	line-height: 19px;
+	margin-top: 3px;
+}
+
+.chip-row {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+}
+
+.chip {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	background-color: #ffffff;
+	border: 1px solid #d4c4a8;
+	border-radius: 12px;
+	padding: 7px 11px;
+	margin: 0 7px 7px 0;
+}
+
+.chip-num {
+	font-size: 11px;
+	font-weight: bold;
+	color: #8c3224;
+	margin-right: 5px;
+}
+
+.chip-text {
+	font-size: 12px;
+	color: #3a322a;
+}
+
+.chip-dim {
+	color: #a19a92;
+}
+
+.poem-list {
+	display: flex;
+	flex-direction: column;
+}
+
+.poem-item {
+	display: flex;
+	flex-direction: column;
+	background-color: #ffffff;
+	border: 1px solid #d4c4a8;
+	border-radius: 12px;
+	padding: 11px 12px;
+	margin-bottom: 8px;
+}
+
+.poem-title {
+	font-size: 14px;
+	font-family: serif;
+	font-weight: bold;
+	color: #2b2622;
+}
+
+.poem-meta {
+	font-size: 11px;
+	color: #8b7a6e;
+	margin-top: 4px;
+}
+
+.empty-tip {
+	padding: 60px 20px;
+	display: flex;
+	justify-content: center;
+}
+
+.empty-text {
+	font-size: 13px;
+	color: #8b7a6e;
+}
+
+/* 诗词全文弹层 */
+.modal-mask {
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	background-color: rgba(43, 38, 34, 0.6);
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	padding: 16px;
+}
+
+.modal-panel {
+	position: relative;
+	width: 100%;
+	max-height: 80%;
+	background-color: #f6f1e6;
+	border-radius: 20px;
+	overflow: hidden;
+}
+
+.modal-close {
+	position: absolute;
+	right: 14px;
+	top: 14px;
+	width: 34px;
+	height: 34px;
+	border-radius: 17px;
+	background-color: rgba(255, 255, 255, 0.9);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	z-index: 10;
+}
+
+.modal-close-icon {
+	font-size: 17px;
+	color: #2b2622;
+}
+
+.modal-body {
+	padding: 22px 18px 26px 18px;
+	max-height: 520px;
+}
+
+/* 分包内二级导航入口：横向可滚 + flex-shrink:0，窄屏靠滚动而不是压缩，入口不会被切掉 */
+.go-scroll {
+	width: 100%;
+	height: 44px;
+	flex-shrink: 0;
+}
+
+.go-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	height: 44px;
+	padding: 0 14px;
+}
+
+.go-pill {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	height: 30px;
+	padding: 0 12px;
+	margin-right: 8px;
+	border: 1px solid #d4c4a8;
+	border-radius: 15px;
+	background-color: #fdf8ec;
+	flex-shrink: 0;
+}
+
+.go-ico {
+	font-size: 13px;
+	color: #8a5a2b;
+	margin-right: 5px;
+}
+
+.go-text {
+	font-size: 13px;
+	color: #2b2622;
+}
+
+.go-count {
+	font-size: 11px;
+	color: #8a5a2b;
+	margin-left: 5px;
+}
+</style>
