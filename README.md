@@ -47,7 +47,7 @@ common/libai_*.ts           口径与派生层（见下表）
 common/tang_atlas_data.ts   舆图地理底数据（332 KB）
 tools/check_data.mjs        数据门禁
 tools/_probe_*.mjs          反向注入探针
-docs/                       PRD、规划与交付记录、数据自检报告
+docs/                       PRD、规划与交付记录、数据自检报告、相册对照表
 ```
 
 `pages.json` 实测 **7 页**：主包 `pages/index/index` + `friends` 分包 6 页。
@@ -91,3 +91,7 @@ docs/                       PRD、规划与交付记录、数据自检报告
 保留在库里的 `calc_locations.js` 与 `convert_exact_projection.js` 不属于这一类：它们不改动任何文件，只复现 Mercator 投影常数的推导，是 `common/tang_atlas_data.ts` 坐标口径的来历证据（PRD §3）。
 
 需要这些历史留档的话，它们在原项目的对应目录里，本仓库刻意不带。
+
+## 相册原画在哪
+
+48 张出图母本（161.92 MB PNG）不在这份清单里，它们进的是 **Release**：`album-source-20261115`，单个 zip 资产。放 Release 而不是提交进仓库的理由是体积一旦入史就撤不掉；zip 而不是逐张资产的理由是 GitHub 的资产接口会洗掉非 ASCII 文件名。逐张与人物档案的对应、覆盖缺口与不规整清单见 [docs/相册对照表.md](docs/相册对照表.md)。
